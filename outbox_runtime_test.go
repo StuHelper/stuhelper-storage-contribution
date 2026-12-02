@@ -10,6 +10,10 @@ import (
 	"testing"
 )
 
+const historicalOutboxFixture = `CREATE TABLE contribution.outbox (
+	id text PRIMARY KEY, data jsonb NOT NULL, delivered boolean NOT NULL DEFAULT false, sent_at timestamptz
+)`
+
 func TestRuntimePrivilegeIsolationChecks(t *testing.T) {
 	h := newFixture(t)
 	dsn := os.Getenv("STUHELPER_CONTRIBUTION_TEST_DSN")
@@ -70,6 +74,13 @@ REVOKE INSERT,UPDATE,DELETE,TRUNCATE ON contribution.audit_retention FROM %s;
 
 func TestHistoricalOutboxPreservesDeliveryStateAndOrder(t *testing.T) {
 	h := newFixture(t)
+	var tableExists bool
+	must(t, h.admin.QueryRow(`SELECT to_regclass('contribution.outbox') IS NOT NULL`).Scan(&tableExists))
+	if tableExists {
+		t.Fatal("a fresh schema must not create the retired outbox")
+	}
+	_, err := h.admin.Exec(historicalOutboxFixture)
+	must(t, err)
 	for _, rev := range []int64{3, 1, 2} {
 		raw := fmt.Sprintf(`{"subject":"legacy","data":{"revision":%d}}`, rev)
 		_, err := h.admin.Exec(`INSERT INTO contribution.outbox(id,data,delivered) VALUES ($1,$2,$3)`, fmt.Sprint(rev), raw, rev == 2)

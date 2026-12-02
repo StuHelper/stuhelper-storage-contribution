@@ -20,32 +20,21 @@ WHERE NOT (data->'View' ? 'control_revision') AND data#>'{View,revision}' IS NOT
 UPDATE contribution.replays
 SET data=jsonb_set(data,'{Result,control_revision}',data#>'{Result,revision}')
 WHERE NOT (data->'Result' ? 'control_revision') AND data#>'{Result,revision}' IS NOT NULL;
--- Retain historical envelopes and original delivery flags after retiring the writer.
-CREATE TABLE IF NOT EXISTS contribution.outbox (
- id text PRIMARY KEY, seq bigint GENERATED ALWAYS AS IDENTITY UNIQUE, subject text NOT NULL DEFAULT '',
- data jsonb NOT NULL, delivered boolean NOT NULL DEFAULT false, sent_at timestamptz,
- attempts integer NOT NULL DEFAULT 0, first_failed_at timestamptz,
- available_at timestamptz NOT NULL DEFAULT '-infinity', manual boolean NOT NULL DEFAULT false,
- last_error text NOT NULL DEFAULT ''
-);
-ALTER TABLE contribution.outbox ADD COLUMN IF NOT EXISTS seq bigint GENERATED ALWAYS AS IDENTITY;
-ALTER TABLE contribution.outbox ADD COLUMN IF NOT EXISTS subject text NOT NULL DEFAULT '';
-ALTER TABLE contribution.outbox ADD COLUMN IF NOT EXISTS sent_at timestamptz;
-ALTER TABLE contribution.outbox ADD COLUMN IF NOT EXISTS attempts integer NOT NULL DEFAULT 0;
-ALTER TABLE contribution.outbox ADD COLUMN IF NOT EXISTS first_failed_at timestamptz;
-ALTER TABLE contribution.outbox ADD COLUMN IF NOT EXISTS available_at timestamptz NOT NULL DEFAULT '-infinity';
-ALTER TABLE contribution.outbox ADD COLUMN IF NOT EXISTS manual boolean NOT NULL DEFAULT false;
-ALTER TABLE contribution.outbox ADD COLUMN IF NOT EXISTS last_error text NOT NULL DEFAULT '';
--- Old rows received identity values in heap order. Restore their original
--- per-contribution revision order for historical readback.
+-- Preserve retired queues on upgrades and restore the original revision order
+-- for envelopes written before the queue stored an explicit sequence.
+ALTER TABLE IF EXISTS contribution.outbox
+ ADD COLUMN IF NOT EXISTS seq bigint GENERATED ALWAYS AS IDENTITY,
+ ADD COLUMN IF NOT EXISTS subject text NOT NULL DEFAULT '';
 DO $$
 DECLARE legacy record;
 BEGIN
- FOR legacy IN SELECT id, data->>'subject' AS subject FROM contribution.outbox
-               WHERE subject='' ORDER BY data->>'subject', (data->'data'->>'revision')::bigint
- LOOP
-  UPDATE contribution.outbox SET subject=legacy.subject, seq=DEFAULT WHERE id=legacy.id;
- END LOOP;
+ IF to_regclass('contribution.outbox') IS NOT NULL THEN
+  FOR legacy IN SELECT id, data->>'subject' AS subject FROM contribution.outbox
+                WHERE subject='' ORDER BY data->>'subject', (data->'data'->>'revision')::bigint
+  LOOP
+   UPDATE contribution.outbox SET subject=legacy.subject, seq=DEFAULT WHERE id=legacy.id;
+  END LOOP;
+ END IF;
 END $$;
 DROP INDEX IF EXISTS contribution.contribution_outbox_pending;
 DROP INDEX IF EXISTS contribution.contribution_outbox_subject;

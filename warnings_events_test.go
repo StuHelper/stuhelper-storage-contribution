@@ -14,7 +14,9 @@ func TestOwnerWarningsDoNotEnqueueUnconsumedEvents(t *testing.T) {
 	var err error
 	h.s, err = contribution.New(h.repo, h.policy, h.bridge, cfg)
 	must(t, err)
-	_, err = h.admin.Exec(`INSERT INTO contribution.outbox(id,subject,data,delivered) VALUES ('historical','old-subject','{"id":"historical"}',false)`)
+	_, err = h.admin.Exec(historicalOutboxFixture)
+	must(t, err)
+	_, err = h.admin.Exec(`INSERT INTO contribution.outbox(id,data,delivered) VALUES ('historical','{"id":"historical"}',false)`)
 	must(t, err)
 	request := h.request(t, "one")
 	request.Conditions.Until = h.clock.Now().Add(4 * time.Minute)

@@ -72,7 +72,7 @@ updated: 2026-12-02
 
 业务变化与审计在 `contribution` schema 的同一事务保存。运行身份只读 `audit_retention`，可以追加审计。迁移身份单独运行 `schema.sql`。
 
-旧 `contribution.outbox` 供迁移身份核对历史。原载荷、送达标记和主题内顺序随数据保留。
+升级时保留已有 `contribution.outbox`，供迁移身份核对原载荷、送达标记和主题内顺序。新库无需创建该表。
 
 越权拒绝与管理端查看记录脱敏审计，管理员重试使用独立的 contribution.operation_retried.v1 动作。audit 表提供结构化列、时间倒序索引与受独立读取权限保护的只读快照分页查询。
 
