@@ -169,7 +169,6 @@ func (s *Service) OperationsFiltered(ctx context.Context, p Principal, f Operati
 
 type operationRow struct {
 	view        View
-	pending     int
 	instanceID  string
 	ownerDomain string
 }
@@ -216,10 +215,9 @@ func (s *Service) operationRows(ctx context.Context, p Principal, f OperationsFi
 
 	var records []Record
 	var jobs map[string]Job
-	var pending map[string]int
 	err := s.repo.Transaction(ctx, func(tx Transaction) error {
 		var e error
-		records, e = tx.ScanFiltered(registryLimit, f.After, f.State, "", f.Adapter)
+		records, e = tx.ScanFiltered(registryLimit, f.After, f.State, f.Adapter)
 		if e != nil {
 			return e
 		}
@@ -228,12 +226,6 @@ func (s *Service) operationRows(ctx context.Context, p Principal, f OperationsFi
 			ids[i] = r.View.ID
 		}
 		jobs, e = tx.JobsByIDs(ids)
-		if e != nil {
-			return e
-		}
-		if metrics {
-			pending, e = tx.PendingOutboxBySubject(ids)
-		}
 		return e
 	})
 	if err != nil {
@@ -272,7 +264,7 @@ func (s *Service) operationRows(ctx context.Context, p Principal, f OperationsFi
 		}
 		j, ok := jobs[v.ID]
 		s.attachJob(&v, j, ok)
-		row := operationRow{view: v, pending: pending[v.ID]}
+		row := operationRow{view: v}
 		if !metrics {
 			row.instanceID = r.InstanceID
 			row.ownerDomain = OwnerDomain(r.Owner)
@@ -318,7 +310,6 @@ func (s *Service) MetricsSnapshot(ctx context.Context, p Principal) (MetricsSnap
 			if v.JobState != "" {
 				out.ByJobState[v.JobState]++
 			}
-			out.PendingOutbox += row.pending
 		}
 		return true
 	})

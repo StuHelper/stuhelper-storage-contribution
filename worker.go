@@ -102,20 +102,12 @@ func accumulateVerifiedUsage(r *Record, snapshot storage.ContributionSnapshot, m
 	}
 }
 
-// Sweep converts expired consent into a durable exit request, including blocked
-// activation jobs. Storage independently stops writes at the consent deadline.
-func (s *Service) pendingWarnings(r Record, now, deadline time.Time) (consentSoon, authSoon bool) {
-	v := r.View
-	if v.State == "exited" || v.State == "revoked" {
-		return false, false
-	}
-	consentSoon = (v.DesiredState == "active" || v.DesiredState == "paused") && v.Conditions.Until.After(now) && !v.Conditions.Until.After(deadline) && (r.ConsentWarnedUntil == nil || !r.ConsentWarnedUntil.Equal(v.Conditions.Until))
-	authSoon = (v.DesiredState == "active" || v.DesiredState == "paused" || v.DesiredState == "exiting") && v.Observation != nil && v.Observation.Authorized && v.Observation.AuthorizationExpiresAt.After(now) && !v.Observation.AuthorizationExpiresAt.After(deadline) && (r.AuthWarnedUntil == nil || !r.AuthWarnedUntil.Equal(v.Observation.AuthorizationExpiresAt))
-	return consentSoon, authSoon
+func expiredConsent(v View, now time.Time) bool {
+	return (v.DesiredState == "active" || v.DesiredState == "paused") && !v.Conditions.Until.After(now)
 }
 
-// Sweep converts expired consent into a durable exit request, emits one-time
-// expiring-soon warnings per renewal period, and prunes expired replays.
+// Sweep converts expired consent into a durable exit request and prunes replays.
+// Storage independently stops writes at the consent deadline.
 func (s *Service) Sweep(ctx context.Context, n int, after string) (string, error) {
 	if n < 1 || n > 100 || (after != "" && !identifier.MatchString(after)) {
 		return "", ErrInput
@@ -136,11 +128,8 @@ func (s *Service) Sweep(ctx context.Context, n int, after string) (string, error
 			next = rs[len(rs)-1].View.ID
 		}
 		now := s.now()
-		deadline := now.Add(time.Duration(s.cfg.Policy.RenewalNoticeSeconds) * time.Second)
 		for _, item := range rs {
-			expired := (item.View.DesiredState == "active" || item.View.DesiredState == "paused") && !item.View.Conditions.Until.After(now)
-			consentSoon, authSoon := s.pendingWarnings(item, now, deadline)
-			if !expired && !consentSoon && !authSoon {
+			if !expiredConsent(item.View, now) {
 				continue
 			}
 			load := tx.Record
@@ -155,37 +144,19 @@ func (s *Service) Sweep(ctx context.Context, n int, after string) (string, error
 				return e
 			}
 			v := &r.View
-			if (v.DesiredState == "active" || v.DesiredState == "paused") && !v.Conditions.Until.After(now) {
-				s.exit(v)
-				v.changeControl()
-				v.Reason = "consent_expired"
-				if e = s.emit(ctx, tx, s.cfg.Actor, "contribution.expired.v1", nil, &r); e != nil {
-					return e
-				}
-				if e = s.enqueue(tx, r); e != nil {
-					return e
-				}
-				changed = true
+			if !expiredConsent(*v, now) {
 				continue
 			}
-			consentSoon, authSoon = s.pendingWarnings(r, now, deadline)
-			if consentSoon || authSoon {
-				var warnings []string
-				if consentSoon {
-					until := v.Conditions.Until.UTC()
-					r.ConsentWarnedUntil = &until
-					warnings = append(warnings, "consent_expiring_soon")
-				}
-				if authSoon {
-					authUntil := v.Observation.AuthorizationExpiresAt.UTC()
-					r.AuthWarnedUntil = &authUntil
-					warnings = append(warnings, "authorization_expiring_soon")
-				}
-				if e = s.emit(ctx, tx, s.cfg.Actor, "contribution.expiring_soon.v1", warnings, &r); e != nil {
-					return e
-				}
-				changed = true
+			s.exit(v)
+			v.changeControl()
+			v.Reason = "consent_expired"
+			if e = s.recordTransition(ctx, tx, s.cfg.Actor, "contribution.expired.v1", &r); e != nil {
+				return e
 			}
+			if e = s.enqueue(tx, r); e != nil {
+				return e
+			}
+			changed = true
 		}
 		if e = s.authorize(ctx, s.cfg.Actor, "contributions.maintenance", Record{}); e != nil {
 			return e
@@ -385,7 +356,7 @@ func (s *Service) RunOne(runCtx context.Context, worker string) error {
 			case v.Reason == "authorization_required" && prevReason != "authorization_required":
 				kind = "contribution.authorization_required.v1"
 			}
-			if e = s.emit(saveCtx, tx, s.cfg.Actor, kind, nil, &current); e != nil {
+			if e = s.recordTransition(saveCtx, tx, s.cfg.Actor, kind, &current); e != nil {
 				return e
 			}
 		} else if e = tx.SaveRecord(current); e != nil {

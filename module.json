@@ -34,10 +34,9 @@
     ],
     "CONTRIB-05": [
       "integration_test.go#TestBoundedRetriesRevokeAndDatabaseIsolation",
-      "outbox_runtime_test.go#TestOutboxOrderingExclusionBackoffAndNotify",
       "outbox_runtime_test.go#TestRuntimePrivilegeIsolationChecks",
-      "outbox_runtime_test.go#TestLegacyPendingEventsMigrateInRevisionOrder",
-      "worker_reconciliation_test.go#TestHeartbeatPollDoesNotAmplifyOutboxAndAudit",
+      "outbox_runtime_test.go#TestHistoricalOutboxPreservesDeliveryStateAndOrder",
+      "worker_reconciliation_test.go#TestHeartbeatPollOnlyAuditsMaterialChanges",
       "integration_test.go#TestClosureWaitsForConfirmedRevocationOfOnlyTheRequestedOwner"
     ],
     "CONTRIB-06": [
@@ -69,7 +68,8 @@
       "statistics_usage_test.go#TestStatisticsSingleflightCacheAndVerifiedByteHours"
     ],
     "CONTRIB-09": [
-      "warnings_events_test.go#TestRenewalWarningsVersionedEventsAndTraceparent"
+      "warnings_events_test.go#TestOwnerWarningsDoNotEnqueueUnconsumedEvents",
+      "warnings_events_test.go#TestOwnerAuthorizationWarningAndLifecycleAuditTrace"
     ],
     "CONTRIB-11": [
       "operations_metrics_test.go#TestOperationsFilteringJobProgressAndMetricsSnapshot"

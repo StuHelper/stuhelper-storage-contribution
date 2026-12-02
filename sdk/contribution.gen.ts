@@ -148,7 +148,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Administrator operations read permission required. Sanitized state, reason, scheduler and outbox backlog counts. */
+        /** @description Administrator operations read permission required. Sanitized state, reason and scheduler counts. */
         get: operations["getContributionMetrics"];
         put?: never;
         post?: never;
@@ -381,7 +381,6 @@ export interface components {
             };
             exit_overdue: number;
             cleanup_unconfirmed: number;
-            pending_outbox: number;
             /** Format: date-time */
             generated_at: string;
         };

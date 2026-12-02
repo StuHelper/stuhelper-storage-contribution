@@ -596,7 +596,6 @@ type MetricsSnapshot struct {
 	CleanupUnconfirmed int            `json:"cleanup_unconfirmed"`
 	ExitOverdue        int            `json:"exit_overdue"`
 	GeneratedAt        time.Time      `json:"generated_at"`
-	PendingOutbox      int            `json:"pending_outbox"`
 }
 
 // Observation defines model for Observation.
@@ -902,7 +901,7 @@ type ClientInterface interface {
 
 	// GetContributionMetrics performs a GET /api/v1/storage-contributions/operations/metrics (the `GetContributionMetrics` operationId) request.
 	//
-	// Administrator operations read permission required. Sanitized state, reason, scheduler and outbox backlog counts.
+	// Administrator operations read permission required. Sanitized state, reason and scheduler counts.
 	GetContributionMetrics(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// RetryContributionOperationWithBody performs a POST /api/v1/storage-contributions/operations/{id}/retry (the `RetryContributionOperation` operationId) request,
@@ -1014,7 +1013,7 @@ func (c *Client) ListContributionOperations(ctx context.Context, params *ListCon
 
 // GetContributionMetrics performs a GET /api/v1/storage-contributions/operations/metrics (the `GetContributionMetrics` operationId) request.
 //
-// Administrator operations read permission required. Sanitized state, reason, scheduler and outbox backlog counts.
+// Administrator operations read permission required. Sanitized state, reason and scheduler counts.
 func (c *Client) GetContributionMetrics(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetContributionMetricsRequest(c.Server)
 	if err != nil {
@@ -1747,7 +1746,7 @@ type ClientWithResponsesInterface interface {
 
 	// GetContributionMetricsWithResponse performs a GET /api/v1/storage-contributions/operations/metrics (the `GetContributionMetrics` operationId) request.
 	//
-	// Administrator operations read permission required. Sanitized state, reason, scheduler and outbox backlog counts.
+	// Administrator operations read permission required. Sanitized state, reason and scheduler counts.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	GetContributionMetricsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetContributionMetricsResponse, error)
@@ -2693,7 +2692,7 @@ func (c *ClientWithResponses) ListContributionOperationsWithResponse(ctx context
 
 // GetContributionMetricsWithResponse performs a GET /api/v1/storage-contributions/operations/metrics (the `GetContributionMetrics` operationId) request.
 //
-// Administrator operations read permission required. Sanitized state, reason, scheduler and outbox backlog counts.
+// Administrator operations read permission required. Sanitized state, reason and scheduler counts.
 //
 // Returns a wrapper object for the known response body format(s).
 func (c *ClientWithResponses) GetContributionMetricsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetContributionMetricsResponse, error) {

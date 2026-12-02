@@ -159,7 +159,7 @@ func (s *Service) validateCreateInput(q CreateRequest) error {
 func (s *Service) validConsent(c Consent) bool {
 	return c.Accepted && c.Version == s.cfg.Policy.Terms.Version && c.Digest == s.cfg.Policy.Terms.Digest
 }
-func (s *Service) emit(ctx context.Context, tx Transaction, p Principal, kind string, warnings []string, r *Record) error {
+func (s *Service) recordTransition(ctx context.Context, tx Transaction, p Principal, action string, r *Record) error {
 	r.EventRevision++
 	r.View.UpdatedAt = s.now()
 	r.View.JobState = ""
@@ -172,28 +172,20 @@ func (s *Service) emit(ctx context.Context, tx Transaction, p Principal, kind st
 	r.View.VerifiedAvailableByteHours = nil
 	r.View.VerifiedUsedByteHours = nil
 	r.View.Warnings = nil
-	tp := Traceparent(ctx)
+	tp, _ := ctx.Value(traceparentKey{}).(string)
 	if tp != "" {
 		r.LastTraceparent = tp
 	} else {
 		tp = r.LastTraceparent
 	}
-	e := Event{
-		SpecVersion:     "1.0",
-		Source:          "stuhelper://storage-contribution",
-		ID:              hash([]any{r.View.ID, r.EventRevision}),
-		Type:            kind,
-		Subject:         r.View.ID,
-		Time:            s.now(),
-		Traceparent:     tp,
-		DataContentType: "application/json",
-		Data:            EventData{Revision: r.EventRevision, DesiredRevision: r.View.ControlRevision, AppliedRevision: r.View.AppliedRevision, State: r.View.State, Reason: r.View.Reason, Warnings: slices.Clone(warnings)},
-		Actor:           p, School: r.Owner.Issuer,
-	}
 	if err := tx.SaveRecord(*r); err != nil {
 		return err
 	}
-	return tx.Event(e)
+	return tx.Audit(AuditEntry{
+		ID: hash([]any{r.View.ID, r.EventRevision}), Actor: p, Action: action, Target: r.View.ID,
+		School: r.Owner.Issuer, Reason: r.View.Reason, Result: "success", Time: r.View.UpdatedAt,
+		Transition: &AuditTransition{Revision: r.EventRevision, ControlRevision: r.View.ControlRevision, AppliedRevision: r.View.AppliedRevision, State: r.View.State, Traceparent: tp},
+	})
 }
 func (s *Service) enqueue(tx Transaction, r Record) error {
 	j, e := tx.Job(r.View.ID)
@@ -338,11 +330,11 @@ func (s *Service) mutationLocked(ctx context.Context, p Principal, action, id, k
 		}
 		controlChanged = r.View.ControlRevision != before
 		if controlChanged {
-			eventType := "contribution.requested.v1"
+			auditAction := "contribution.requested.v1"
 			if action == "contributions.operations.retry" {
-				eventType = "contribution.operation_retried.v1"
+				auditAction = "contribution.operation_retried.v1"
 			}
-			if e = s.emit(ctx, tx, p, eventType, nil, &r); e != nil {
+			if e = s.recordTransition(ctx, tx, p, auditAction, &r); e != nil {
 				return e
 			}
 			if e = s.enqueue(tx, r); e != nil {
@@ -579,8 +571,6 @@ func (s *Service) reopen(ctx context.Context, p Principal, id, key string, q Com
 		v.ExitTargetAt = nil
 		v.ExitInitialReplicas = nil
 		v.ExitInitialUsedBytes = nil
-		r.ConsentWarnedUntil = nil
-		r.AuthWarnedUntil = nil
 		v.changeControl()
 		return nil
 	})
@@ -816,11 +806,12 @@ func (s *Service) view(r Record) View {
 	} else if v.DesiredState == "exiting" && v.State != "exited" && v.ExitTargetAt != nil && !v.ExitTargetAt.After(now) && v.Reason == "" {
 		v.Reason = "exit_overdue"
 	}
-	v.Warnings = s.warnings(v)
+	v.Warnings = nil
 	return v
 }
 func (s *Service) ownerView(r Record) View {
 	v := s.view(r)
+	v.Warnings = s.warnings(v)
 	v.DisplayLabel = r.DisplayLabel
 	activeSecs := clampSafeJS(r.VerifiedActiveSeconds)
 	availHours := clampSafeJS(r.VerifiedAvailableByteHours)

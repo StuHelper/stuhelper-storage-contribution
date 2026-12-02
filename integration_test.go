@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	storage "github.com/StuHelper/stuhelper-storage"
@@ -344,7 +343,7 @@ func TestConsentOwnershipAndConcurrentIdempotency(t *testing.T) {
 	}
 	var records, events, successAudits, deniedAudits, jobs int
 	must(t, h.admin.QueryRow(`SELECT (SELECT count(*) FROM contribution.contributions),(SELECT count(*) FROM contribution.outbox),(SELECT count(*) FROM contribution.audit WHERE result='success'),(SELECT count(*) FROM contribution.audit WHERE result='denied'),(SELECT count(*) FROM contribution.jobs)`).Scan(&records, &events, &successAudits, &deniedAudits, &jobs))
-	if records != 1 || events != 1 || successAudits != 1 || deniedAudits != 1 || jobs != 1 {
+	if records != 1 || events != 0 || successAudits != 1 || deniedAudits != 1 || jobs != 1 {
 		t.Fatal(records, events, successAudits, deniedAudits, jobs)
 	}
 	h.policy.deny("contributions.create", true)
@@ -521,26 +520,10 @@ func TestBoundedRetriesRevokeAndDatabaseIsolation(t *testing.T) {
 			t.Fatal("runtime escaped scope", sql)
 		}
 	}
-	events, e := h.repo.PendingEvents(h.ctx, 100)
-	must(t, e)
-	if len(events) == 0 {
-		t.Fatal("missing outbox")
-	}
-	for _, event := range events {
-		if event.SpecVersion != "1.0" || event.Data.Revision < 1 {
-			t.Fatal(event)
-		}
-		b, e := json.Marshal(event)
-		must(t, e)
-		if bytes.Contains(b, []byte("issuer")) || bytes.Contains(b, []byte("fixture:")) {
-			t.Fatal("private identity leaked")
-		}
-		must(t, h.repo.AcknowledgeEvent(h.ctx, event.ID))
-	}
-	events, e = h.repo.PendingEvents(h.ctx, 100)
-	must(t, e)
-	if len(events) != 0 {
-		t.Fatal(events)
+	var successfulAudits int
+	must(t, h.admin.QueryRow(`SELECT count(*) FROM contribution.audit WHERE audit_target=$1 AND result='success'`, v.ID).Scan(&successfulAudits))
+	if successfulAudits < 2 {
+		t.Fatal("reconciliation transitions should remain auditable")
 	}
 }
 

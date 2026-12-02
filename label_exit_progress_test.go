@@ -83,12 +83,10 @@ func TestDisplayLabelPrivacyAndExitInitialBaseline(t *testing.T) {
 		t.Fatalf("display_label leaked in RetryOperation: %s", string(retriedJSON))
 	}
 
-	events, err := h.repo.PendingEvents(h.ctx, 100)
-	must(t, err)
-	eventsJSON, err := json.Marshal(events)
-	must(t, err)
-	if bytes.Contains(eventsJSON, []byte(expectedLabel)) || bytes.Contains(eventsJSON, []byte("display_label")) {
-		t.Fatalf("display_label leaked in outbox events: %s", string(eventsJSON))
+	var privateAudits int
+	must(t, h.admin.QueryRow(`SELECT count(*) FROM contribution.audit WHERE audit_target=$1 AND strpos(data::text,$2)>0`, created.ID, expectedLabel).Scan(&privateAudits))
+	if privateAudits != 0 {
+		t.Fatal("display label leaked into audit storage")
 	}
 
 	// Activate, update label via HTTP SDK configure (and preserve when omitted), then verify exit initial baseline.

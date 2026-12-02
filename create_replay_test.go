@@ -77,7 +77,7 @@ func TestCreateValidatesAndReplaysBeforeStorage(t *testing.T) {
 	}
 	var records, jobs, events, replays int
 	must(t, h.admin.QueryRow(`SELECT (SELECT count(*) FROM contribution.contributions),(SELECT count(*) FROM contribution.jobs),(SELECT count(*) FROM contribution.outbox),(SELECT count(*) FROM contribution.replays)`).Scan(&records, &jobs, &events, &replays))
-	if records != 1 || jobs != 1 || events != 1 || replays != 1 {
+	if records != 1 || jobs != 1 || events != 0 || replays != 1 {
 		t.Fatal(records, jobs, events, replays)
 	}
 }

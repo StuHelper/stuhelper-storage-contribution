@@ -82,19 +82,6 @@ func TestStructuredAuditDeniedAttemptsAndSnapshotPagination(t *testing.T) {
 	}
 	h.clock.Add(time.Second)
 
-	// Verify outbox contains distinct contribution.operation_retried event for administrator retry.
-	events, err := h.repo.PendingEvents(h.ctx, 100)
-	must(t, err)
-	foundAdminRetried := false
-	for _, ev := range events {
-		if ev.Type == "contribution.operation_retried.v1" && ev.Subject == v.ID {
-			foundAdminRetried = true
-		}
-	}
-	if !foundAdminRetried {
-		t.Fatalf("expected contribution.operation_retried in outbox, got %+v", events)
-	}
-
 	// 4. Audit read permission isolation: contributor, system actor, and operations admin are ALL denied ReadAudit!
 	baseReq := auditquery.Request{
 		Scopes: []auditquery.Scope{{School: "*", Group: "*", Module: "storage-contribution"}},

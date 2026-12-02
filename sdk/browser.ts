@@ -174,7 +174,6 @@ export function parseMetricsSnapshot(value: unknown): MetricsSnapshot {
     by_job_state: countMap(v.by_job_state),
     exit_overdue: integer(v.exit_overdue),
     cleanup_unconfirmed: integer(v.cleanup_unconfirmed),
-    pending_outbox: integer(v.pending_outbox),
     generated_at: date(v.generated_at),
   };
 }

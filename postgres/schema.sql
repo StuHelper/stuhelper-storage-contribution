@@ -4,7 +4,7 @@ CREATE TABLE IF NOT EXISTS contribution.contributions (
 );
 CREATE INDEX IF NOT EXISTS contribution_owner ON contribution.contributions(owner_key,id);
 CREATE INDEX IF NOT EXISTS contribution_state_id ON contribution.contributions((data->'View'->>'state'),id);
-CREATE INDEX IF NOT EXISTS contribution_reason_id ON contribution.contributions((data->'View'->>'reason'),id);
+DROP INDEX IF EXISTS contribution.contribution_reason_id;
 CREATE INDEX IF NOT EXISTS contribution_adapter_id ON contribution.contributions((data->'View'->>'adapter'),id);
 CREATE TABLE IF NOT EXISTS contribution.jobs (
  id text PRIMARY KEY REFERENCES contribution.contributions(id), state text NOT NULL,
@@ -20,6 +20,7 @@ WHERE NOT (data->'View' ? 'control_revision') AND data#>'{View,revision}' IS NOT
 UPDATE contribution.replays
 SET data=jsonb_set(data,'{Result,control_revision}',data#>'{Result,revision}')
 WHERE NOT (data->'Result' ? 'control_revision') AND data#>'{Result,revision}' IS NOT NULL;
+-- Retain historical envelopes and original delivery flags after retiring the writer.
 CREATE TABLE IF NOT EXISTS contribution.outbox (
  id text PRIMARY KEY, seq bigint GENERATED ALWAYS AS IDENTITY UNIQUE, subject text NOT NULL DEFAULT '',
  data jsonb NOT NULL, delivered boolean NOT NULL DEFAULT false, sent_at timestamptz,
@@ -35,8 +36,8 @@ ALTER TABLE contribution.outbox ADD COLUMN IF NOT EXISTS first_failed_at timesta
 ALTER TABLE contribution.outbox ADD COLUMN IF NOT EXISTS available_at timestamptz NOT NULL DEFAULT '-infinity';
 ALTER TABLE contribution.outbox ADD COLUMN IF NOT EXISTS manual boolean NOT NULL DEFAULT false;
 ALTER TABLE contribution.outbox ADD COLUMN IF NOT EXISTS last_error text NOT NULL DEFAULT '';
--- Old rows received identity values in heap order. Reassign them once in
--- envelope revision order before enabling delivery with the new reader.
+-- Old rows received identity values in heap order. Restore their original
+-- per-contribution revision order for historical readback.
 DO $$
 DECLARE legacy record;
 BEGIN
@@ -47,8 +48,7 @@ BEGIN
  END LOOP;
 END $$;
 DROP INDEX IF EXISTS contribution.contribution_outbox_pending;
-CREATE INDEX IF NOT EXISTS contribution_outbox_pending ON contribution.outbox(seq) WHERE NOT delivered AND sent_at IS NULL AND NOT manual;
-CREATE INDEX IF NOT EXISTS contribution_outbox_subject ON contribution.outbox(subject,seq) WHERE NOT delivered AND sent_at IS NULL;
+DROP INDEX IF EXISTS contribution.contribution_outbox_subject;
 CREATE TABLE IF NOT EXISTS contribution.audit (
  id text PRIMARY KEY,
  data jsonb NOT NULL,
