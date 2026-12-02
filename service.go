@@ -187,7 +187,7 @@ func (s *Service) emit(ctx context.Context, tx Transaction, p Principal, kind st
 		Time:            s.now(),
 		Traceparent:     tp,
 		DataContentType: "application/json",
-		Data:            EventData{Revision: r.EventRevision, DesiredRevision: r.View.Revision, AppliedRevision: r.View.AppliedRevision, State: r.View.State, Reason: r.View.Reason, Warnings: slices.Clone(warnings)},
+		Data:            EventData{Revision: r.EventRevision, DesiredRevision: r.View.ControlRevision, AppliedRevision: r.View.AppliedRevision, State: r.View.State, Reason: r.View.Reason, Warnings: slices.Clone(warnings)},
 		Actor:           p, School: r.Owner.Issuer,
 	}
 	if err := tx.SaveRecord(*r); err != nil {
@@ -292,7 +292,7 @@ func (s *Service) mutationLocked(ctx context.Context, p Principal, action, id, k
 	defer cancel()
 	replayKey := hash([]any{p, action, id, key})
 	payload := requestHash(request, time.UTC)
-	mutated := false
+	controlChanged := false
 	var accountID string
 	var owner Principal
 	deniedSchool := ""
@@ -329,35 +329,43 @@ func (s *Service) mutationLocked(ctx context.Context, p Principal, action, id, k
 			accountID, owner = r.InstanceID, r.Owner
 			return nil
 		}
+		before := r.View.ControlRevision
 		if e = run(tx, &r); e != nil {
 			return e
 		}
 		if e = s.authorize(ctx, p, action, r); e != nil {
 			return e
 		}
-		eventType := "contribution.requested.v1"
-		if action == "contributions.operations.retry" {
-			eventType = "contribution.operation_retried.v1"
-		}
-		if e = s.emit(ctx, tx, p, eventType, nil, &r); e != nil {
-			return e
-		}
-		if e = s.enqueue(tx, r); e != nil {
-			return e
+		controlChanged = r.View.ControlRevision != before
+		if controlChanged {
+			eventType := "contribution.requested.v1"
+			if action == "contributions.operations.retry" {
+				eventType = "contribution.operation_retried.v1"
+			}
+			if e = s.emit(ctx, tx, p, eventType, nil, &r); e != nil {
+				return e
+			}
+			if e = s.enqueue(tx, r); e != nil {
+				return e
+			}
+		} else {
+			r.View.UpdatedAt = s.now()
+			if e = tx.SaveRecord(r); e != nil {
+				return e
+			}
 		}
 		if action == "contributions.create" || action == "contributions.manage" {
 			out = s.ownerView(r)
 		} else {
 			out = s.view(r)
 		}
-		mutated = true
 		accountID, owner = r.InstanceID, r.Owner
 		return tx.SaveReplay(Replay{
 			Key: replayKey, Hash: payload, Result: out, ExpiresAt: s.now().Add(24 * time.Hour),
 			QuotaReadTimestamp: true,
 		})
 	})
-	if err == nil && mutated {
+	if err == nil && controlChanged {
 		s.invalidateStatistics()
 	}
 	if errors.Is(err, ErrDenied) {
@@ -483,7 +491,8 @@ func (s *Service) Create(ctx context.Context, p Principal, key string, q CreateR
 		}
 		// One permanent binding per instance makes late replays safe beyond the
 		// response retention window; reopen reuses the same binding ID.
-		r.View = View{ID: stableID, Adapter: snapshot.Adapter, Revision: 1, DesiredState: "active", State: "pending", Conditions: q.Conditions, Consent: s.cfg.Policy.Terms, AcceptedAt: s.now(), CreatedAt: s.now(), UpdatedAt: s.now()}
+		r.View = View{ID: stableID, Adapter: snapshot.Adapter, DesiredState: "active", Conditions: q.Conditions, Consent: s.cfg.Policy.Terms, AcceptedAt: s.now(), CreatedAt: s.now()}
+		r.View.changeControl()
 		return nil
 	})
 }
@@ -572,9 +581,7 @@ func (s *Service) reopen(ctx context.Context, p Principal, id, key string, q Com
 		v.ExitInitialUsedBytes = nil
 		r.ConsentWarnedUntil = nil
 		r.AuthWarnedUntil = nil
-		v.Revision++
-		v.State = "pending"
-		v.Reason = ""
+		v.changeControl()
 		return nil
 	})
 }
@@ -641,8 +648,9 @@ func (s *Service) Command(ctx context.Context, p Principal, id, key string, q Co
 				if hasLabel {
 					r.DisplayLabel = label
 				}
-				if q.Conditions == nil {
-					break
+				if q.Conditions == nil || v.Conditions.equal(*q.Conditions) {
+					v.Revision++
+					return nil
 				}
 			}
 			if q.Conditions == nil {
@@ -681,9 +689,7 @@ func (s *Service) Command(ctx context.Context, p Principal, id, key string, q Co
 		default:
 			return ErrInput
 		}
-		v.Revision++
-		v.State = "pending"
-		v.Reason = ""
+		v.changeControl()
 		return nil
 	})
 }
@@ -829,7 +835,7 @@ func ownerCapacityView(v View, capacity storage.OwnerCapacity) OwnerView {
 	if provider.Status == "" {
 		provider.Status = storage.CapacityNotRead
 	} else if v.Observation != nil && v.State == "active" && v.DesiredState == "active" &&
-		v.AppliedRevision == v.Revision && capacity.ControlRevision == v.AppliedRevision &&
+		v.AppliedRevision == v.ControlRevision && capacity.ControlRevision == v.AppliedRevision &&
 		(v.Reason == "" || isCapacityReason(v.Reason)) {
 		v.Reason = capacityReason(provider.Status)
 		switch capacity.HealthReason {

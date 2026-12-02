@@ -13,6 +13,13 @@ CREATE TABLE IF NOT EXISTS contribution.jobs (
 CREATE INDEX IF NOT EXISTS contribution_jobs_claim ON contribution.jobs(state,available_at,lease_until);
 CREATE TABLE IF NOT EXISTS contribution.replays (key text PRIMARY KEY, expires_at timestamptz NOT NULL, data jsonb NOT NULL);
 CREATE INDEX IF NOT EXISTS contribution_replays_expiry ON contribution.replays(expires_at);
+-- Before private label edits had their own revision, Storage used the edit revision.
+UPDATE contribution.contributions
+SET data=jsonb_set(data,'{View,control_revision}',data#>'{View,revision}')
+WHERE NOT (data->'View' ? 'control_revision') AND data#>'{View,revision}' IS NOT NULL;
+UPDATE contribution.replays
+SET data=jsonb_set(data,'{Result,control_revision}',data#>'{Result,revision}')
+WHERE NOT (data->'Result' ? 'control_revision') AND data#>'{Result,revision}' IS NOT NULL;
 CREATE TABLE IF NOT EXISTS contribution.outbox (
  id text PRIMARY KEY, seq bigint GENERATED ALWAYS AS IDENTITY UNIQUE, subject text NOT NULL DEFAULT '',
  data jsonb NOT NULL, delivered boolean NOT NULL DEFAULT false, sent_at timestamptz,

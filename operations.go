@@ -344,9 +344,7 @@ func (s *Service) RetryOperation(ctx context.Context, p Principal, id, key strin
 		if v.State != "blocked" {
 			return detailErr(ErrConflict, "invalid_state_transition")
 		}
-		v.Revision++
-		v.State = "pending"
-		v.Reason = ""
+		v.changeControl()
 		return nil
 	})
 	if e != nil {

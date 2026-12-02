@@ -21,6 +21,7 @@ const validContribution = {
   id: 'contrib-01',
   adapter: 'bhpan',
   revision: 2,
+  control_revision: 1,
   applied_revision: 1,
   desired_state: 'active',
   state: 'pending',

@@ -157,8 +157,7 @@ func (s *Service) Sweep(ctx context.Context, n int, after string) (string, error
 			v := &r.View
 			if (v.DesiredState == "active" || v.DesiredState == "paused") && !v.Conditions.Until.After(now) {
 				s.exit(v)
-				v.Revision++
-				v.State = "pending"
+				v.changeControl()
 				v.Reason = "consent_expired"
 				if e = s.emit(ctx, tx, s.cfg.Actor, "contribution.expired.v1", nil, &r); e != nil {
 					return e
@@ -272,7 +271,7 @@ func (s *Service) RunOne(runCtx context.Context, worker string) error {
 		if e != nil {
 			return e
 		}
-		if job.Generation != j.Generation || job.LeaseOwner != worker || job.State != "running" || !job.LeaseUntil.After(s.now()) || current.View.Revision != r.View.Revision {
+		if job.Generation != j.Generation || job.LeaseOwner != worker || job.State != "running" || !job.LeaseUntil.After(s.now()) || current.View.ControlRevision != r.View.ControlRevision {
 			return ErrConflict
 		}
 		if e = s.authorize(saveCtx, s.cfg.Actor, "contributions.maintenance", Record{}); e != nil {
@@ -413,20 +412,20 @@ func (s *Service) synchronize(ctx context.Context, r Record) (storage.Contributi
 	if !s.validSnapshot(r, snapshot) {
 		return snapshot, false, ErrUnavailable
 	}
-	if snapshot.Control != nil && (snapshot.Control.ID != v.ID || snapshot.Control.Revision > v.Revision) {
+	if snapshot.Control != nil && (snapshot.Control.ID != v.ID || snapshot.Control.Revision > v.ControlRevision) {
 		return snapshot, true, ErrConflict
 	}
 	if e = s.authorize(ctx, s.cfg.Actor, "contributions.maintenance", Record{}); e != nil {
 		return snapshot, false, e
 	}
-	if v.DesiredState == "revoked" && v.AppliedRevision == v.Revision && snapshot.Control != nil && snapshot.Control.ID == v.ID && snapshot.Control.Revision == v.Revision && snapshot.Control.State == "revoked" {
+	if v.DesiredState == "revoked" && v.AppliedRevision == v.ControlRevision && snapshot.Control != nil && snapshot.Control.ID == v.ID && snapshot.Control.Revision == v.ControlRevision && snapshot.Control.State == "revoked" {
 		return snapshot, true, nil
 	}
 	state := v.DesiredState
 	if state == "exiting" {
 		state = "draining"
 	}
-	c := storage.ContributionControl{ID: v.ID, OwnerDomain: OwnerDomain(r.Owner), Revision: v.Revision, ExpectedRevision: snapshot.Revision, State: state, LimitBytes: v.Conditions.LimitBytes, PersonalReserve: v.Conditions.PersonalReserve, Until: v.Conditions.Until}
+	c := storage.ContributionControl{ID: v.ID, OwnerDomain: OwnerDomain(r.Owner), Revision: v.ControlRevision, ExpectedRevision: snapshot.Revision, State: state, LimitBytes: v.Conditions.LimitBytes, PersonalReserve: v.Conditions.PersonalReserve, Until: v.Conditions.Until}
 	// Reuse the permanent revision after a lost response. Storage compares all
 	// consent fields; another owner or newer request cannot be overwritten.
 	applied, e := s.store.ApplyContribution(ctx, s.cfg.Actor, r.InstanceID, c)

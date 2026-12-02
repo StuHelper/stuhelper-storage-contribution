@@ -111,6 +111,11 @@ type Conditions struct {
 	PersonalReserve int64     `json:"personal_reserve"`
 	Until           time.Time `json:"until"`
 }
+
+func (c Conditions) equal(other Conditions) bool {
+	return c.LimitBytes == other.LimitBytes && c.PersonalReserve == other.PersonalReserve && c.Until.Equal(other.Until)
+}
+
 type Policy struct {
 	Terms                    Terms    `json:"terms"`
 	Adapters                 []string `json:"adapters"`
@@ -166,6 +171,7 @@ type View struct {
 	Adapter                    string       `json:"adapter"`
 	AccountHint                string       `json:"account_hint,omitempty"`
 	Revision                   int64        `json:"revision"`
+	ControlRevision            int64        `json:"control_revision"`
 	AppliedRevision            int64        `json:"applied_revision"`
 	DesiredState               string       `json:"desired_state"`
 	State                      string       `json:"state"`
@@ -190,6 +196,14 @@ type View struct {
 	MaxAttempts                *int         `json:"max_attempts,omitempty"`
 	AvailableAt                *time.Time   `json:"available_at,omitempty"`
 }
+
+func (v *View) changeControl() {
+	v.Revision++
+	v.ControlRevision++
+	v.State = "pending"
+	v.Reason = ""
+}
+
 type OperationsFilter struct {
 	Limit   int
 	After   string

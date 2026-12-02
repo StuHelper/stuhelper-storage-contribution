@@ -58,7 +58,10 @@
       "errors_test.go#TestStructuredErrorDetailCodesAndOccupiedFloor"
     ],
     "CONTRIB-12": [
-      "label_exit_progress_test.go#TestDisplayLabelPrivacyAndExitInitialBaseline"
+      "label_exit_progress_test.go#TestDisplayLabelPrivacyAndExitInitialBaseline",
+      "label_exit_progress_test.go#TestPrivateLabelEditPreservesActiveCapacityAndStorageJob",
+      "label_exit_progress_test.go#TestPrivateLabelEditDoesNotSupersedeRunningStorageWork",
+      "label_exit_progress_test.go#TestControlRevisionMigrationPreservesActiveBindingAndIdempotentReplay"
     ],
     "CONTRIB-14": [
       "usage_fraction_test.go#TestVerifiedUsageRetainsFractionalSamples",

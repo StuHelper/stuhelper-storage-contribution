@@ -488,7 +488,9 @@ type CommandRequest struct {
 
 	// DisplayLabel Optional private note for configure only. The server removes control characters and trims leading and trailing whitespace, then validates a maximum of 32 Unicode characters. Raw input must fit in 256 UTF-8 bytes. An empty string clears the note. Omit to keep the current note.
 	DisplayLabel *string `json:"display_label,omitempty"`
-	Revision     int64   `json:"revision"`
+
+	// Revision Current contribution edit revision.
+	Revision int64 `json:"revision"`
 }
 
 // CommandRequestAction defines model for CommandRequest.Action.
@@ -513,13 +515,18 @@ type Contribution struct {
 	AcceptedAt time.Time `json:"accepted_at"`
 
 	// AccountHint Available to the owner and authorized administrators. Masked identifier from the bound provider account. For BHpan, replace each middle character of a login name of five or more characters with an asterisk, preserving the first two and last two. For shorter names, show asterisks followed by the last character (including a leading asterisk for a one-character login). Omitted when the account fact is unavailable.
-	AccountHint     *string                  `json:"account_hint,omitempty"`
-	Adapter         string                   `json:"adapter"`
-	AppliedRevision int64                    `json:"applied_revision"`
-	Attempts        *int                     `json:"attempts,omitempty"`
-	AvailableAt     *time.Time               `json:"available_at,omitempty"`
-	Conditions      Conditions               `json:"conditions"`
-	Consent         Terms                    `json:"consent"`
+	AccountHint *string `json:"account_hint,omitempty"`
+	Adapter     string  `json:"adapter"`
+
+	// AppliedRevision Latest storage control revision confirmed by storage, or zero before the first confirmation.
+	AppliedRevision int64      `json:"applied_revision"`
+	Attempts        *int       `json:"attempts,omitempty"`
+	AvailableAt     *time.Time `json:"available_at,omitempty"`
+	Conditions      Conditions `json:"conditions"`
+	Consent         Terms      `json:"consent"`
+
+	// ControlRevision Storage control revision of the currently requested conditions and desired state.
+	ControlRevision int64                    `json:"control_revision"`
 	CreatedAt       time.Time                `json:"created_at"`
 	DesiredState    ContributionDesiredState `json:"desired_state"`
 
@@ -535,7 +542,9 @@ type Contribution struct {
 	Observation          *Observation          `json:"observation,omitempty"`
 
 	// Reason Current reason, or an empty string. capacity_unknown means a current quota sample has not been recorded. capacity_read_failed means the latest provider quota read failed. capacity_expired means the last successful read expired. limit_exceeds_provider_capacity means the quota recheck during application found a lower provider ceiling than the accepted request requires.
-	Reason                     string                  `json:"reason"`
+	Reason string `json:"reason"`
+
+	// Revision Edit revision checked by mutations, including private label changes.
 	Revision                   int64                   `json:"revision"`
 	State                      ContributionState       `json:"state"`
 	UpdatedAt                  time.Time               `json:"updated_at"`
@@ -609,13 +618,18 @@ type OwnerContribution struct {
 	AcceptedAt time.Time `json:"accepted_at"`
 
 	// AccountHint Available to the owner. Masked identifier from the bound provider account. For BHpan, replace each middle character of a login name of five or more characters with an asterisk, preserving the first two and last two. For shorter names, show asterisks followed by the last character (including a leading asterisk for a one-character login). Omitted when the account fact is unavailable.
-	AccountHint     *string                       `json:"account_hint,omitempty"`
-	Adapter         string                        `json:"adapter"`
-	AppliedRevision int64                         `json:"applied_revision"`
-	Attempts        *int                          `json:"attempts,omitempty"`
-	AvailableAt     *time.Time                    `json:"available_at,omitempty"`
-	Conditions      Conditions                    `json:"conditions"`
-	Consent         Terms                         `json:"consent"`
+	AccountHint *string `json:"account_hint,omitempty"`
+	Adapter     string  `json:"adapter"`
+
+	// AppliedRevision Latest storage control revision confirmed by storage, or zero before the first confirmation.
+	AppliedRevision int64      `json:"applied_revision"`
+	Attempts        *int       `json:"attempts,omitempty"`
+	AvailableAt     *time.Time `json:"available_at,omitempty"`
+	Conditions      Conditions `json:"conditions"`
+	Consent         Terms      `json:"consent"`
+
+	// ControlRevision Storage control revision of the currently requested conditions and desired state.
+	ControlRevision int64                         `json:"control_revision"`
 	CreatedAt       time.Time                     `json:"created_at"`
 	DesiredState    OwnerContributionDesiredState `json:"desired_state"`
 
@@ -634,7 +648,9 @@ type OwnerContribution struct {
 	ProviderCapacity ProviderCapacity `json:"provider_capacity"`
 
 	// Reason Current reason, or an empty string. capacity_unknown means a current quota sample has not been recorded. capacity_read_failed means the latest provider quota read failed. capacity_expired means the last successful read expired. limit_exceeds_provider_capacity means the quota recheck during application found a lower provider ceiling than the accepted request requires.
-	Reason                     string                       `json:"reason"`
+	Reason string `json:"reason"`
+
+	// Revision Edit revision checked by mutations, including private label changes.
 	Revision                   int64                        `json:"revision"`
 	State                      OwnerContributionState       `json:"state"`
 	UpdatedAt                  time.Time                    `json:"updated_at"`
@@ -711,6 +727,7 @@ type ProviderCapacityStatus string
 
 // RetryRequest defines model for RetryRequest.
 type RetryRequest struct {
+	// Revision Current contribution edit revision.
 	Revision int64 `json:"revision"`
 }
 
@@ -923,13 +940,13 @@ type ClientInterface interface {
 	// CommandContributionWithBody performs a POST /api/v1/storage-contributions/{id}/commands (the `CommandContribution` operationId) request,
 	// with any type of body and a specified content type.
 	//
-	// Desired revision precondition required. pause/resume/exit/revoke/retry carry no conditions or consent. configure may update limits, the private display_label, or both. Updating limits preserves the existing until. configure and renew verify current provider quota when they increase the declared contribution or reduce the personal reserve. A label-only configure may omit conditions. renew requires complete conditions and exact current consent. reopen reactivates a cleanly exited contribution with complete conditions and exact current consent, reusing its permanent binding ID and validating the limit against current provider quota. Exit is irreversible until exited and completion requires no recorded replicas, used bytes or reservations. Accepted state is pending until acknowledged. Retry preserves desired state.
+	// Edit revision precondition required. pause/resume/exit/revoke/retry carry no conditions or consent. configure may update limits, the private display_label, or both. Updating limits preserves the existing until. configure and renew verify current provider quota when they increase the declared contribution or reduce the personal reserve. A label-only configure may omit conditions. renew requires complete conditions and exact current consent. reopen reactivates a cleanly exited contribution with complete conditions and exact current consent, reusing its permanent binding ID and validating the limit against current provider quota. Exit is irreversible until exited and completion requires no recorded replicas, used bytes or reservations. Storage control changes enter pending until acknowledged. A label-only edit preserves the current state and storage control revision. Retry preserves desired state.
 	CommandContributionWithBody(ctx context.Context, id string, params *CommandContributionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// CommandContribution performs a POST /api/v1/storage-contributions/{id}/commands (the `CommandContribution` operationId) request.
 	// Takes a body of the `application/json` content type.
 	//
-	// Desired revision precondition required. pause/resume/exit/revoke/retry carry no conditions or consent. configure may update limits, the private display_label, or both. Updating limits preserves the existing until. configure and renew verify current provider quota when they increase the declared contribution or reduce the personal reserve. A label-only configure may omit conditions. renew requires complete conditions and exact current consent. reopen reactivates a cleanly exited contribution with complete conditions and exact current consent, reusing its permanent binding ID and validating the limit against current provider quota. Exit is irreversible until exited and completion requires no recorded replicas, used bytes or reservations. Accepted state is pending until acknowledged. Retry preserves desired state.
+	// Edit revision precondition required. pause/resume/exit/revoke/retry carry no conditions or consent. configure may update limits, the private display_label, or both. Updating limits preserves the existing until. configure and renew verify current provider quota when they increase the declared contribution or reduce the personal reserve. A label-only configure may omit conditions. renew requires complete conditions and exact current consent. reopen reactivates a cleanly exited contribution with complete conditions and exact current consent, reusing its permanent binding ID and validating the limit against current provider quota. Exit is irreversible until exited and completion requires no recorded replicas, used bytes or reservations. Storage control changes enter pending until acknowledged. A label-only edit preserves the current state and storage control revision. Retry preserves desired state.
 	CommandContribution(ctx context.Context, id string, params *CommandContributionParams, body CommandContributionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 }
 
@@ -1105,7 +1122,7 @@ func (c *Client) GetContribution(ctx context.Context, id string, reqEditors ...R
 // CommandContributionWithBody performs a POST /api/v1/storage-contributions/{id}/commands (the `CommandContribution` operationId) request,
 // with any type of body and a specified content type.
 //
-// Desired revision precondition required. pause/resume/exit/revoke/retry carry no conditions or consent. configure may update limits, the private display_label, or both. Updating limits preserves the existing until. configure and renew verify current provider quota when they increase the declared contribution or reduce the personal reserve. A label-only configure may omit conditions. renew requires complete conditions and exact current consent. reopen reactivates a cleanly exited contribution with complete conditions and exact current consent, reusing its permanent binding ID and validating the limit against current provider quota. Exit is irreversible until exited and completion requires no recorded replicas, used bytes or reservations. Accepted state is pending until acknowledged. Retry preserves desired state.
+// Edit revision precondition required. pause/resume/exit/revoke/retry carry no conditions or consent. configure may update limits, the private display_label, or both. Updating limits preserves the existing until. configure and renew verify current provider quota when they increase the declared contribution or reduce the personal reserve. A label-only configure may omit conditions. renew requires complete conditions and exact current consent. reopen reactivates a cleanly exited contribution with complete conditions and exact current consent, reusing its permanent binding ID and validating the limit against current provider quota. Exit is irreversible until exited and completion requires no recorded replicas, used bytes or reservations. Storage control changes enter pending until acknowledged. A label-only edit preserves the current state and storage control revision. Retry preserves desired state.
 func (c *Client) CommandContributionWithBody(ctx context.Context, id string, params *CommandContributionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewCommandContributionRequestWithBody(c.Server, id, params, contentType, body)
 	if err != nil {
@@ -1121,7 +1138,7 @@ func (c *Client) CommandContributionWithBody(ctx context.Context, id string, par
 // CommandContribution performs a POST /api/v1/storage-contributions/{id}/commands (the `CommandContribution` operationId) request.
 // Takes a body of the `application/json` content type.
 //
-// Desired revision precondition required. pause/resume/exit/revoke/retry carry no conditions or consent. configure may update limits, the private display_label, or both. Updating limits preserves the existing until. configure and renew verify current provider quota when they increase the declared contribution or reduce the personal reserve. A label-only configure may omit conditions. renew requires complete conditions and exact current consent. reopen reactivates a cleanly exited contribution with complete conditions and exact current consent, reusing its permanent binding ID and validating the limit against current provider quota. Exit is irreversible until exited and completion requires no recorded replicas, used bytes or reservations. Accepted state is pending until acknowledged. Retry preserves desired state.
+// Edit revision precondition required. pause/resume/exit/revoke/retry carry no conditions or consent. configure may update limits, the private display_label, or both. Updating limits preserves the existing until. configure and renew verify current provider quota when they increase the declared contribution or reduce the personal reserve. A label-only configure may omit conditions. renew requires complete conditions and exact current consent. reopen reactivates a cleanly exited contribution with complete conditions and exact current consent, reusing its permanent binding ID and validating the limit against current provider quota. Exit is irreversible until exited and completion requires no recorded replicas, used bytes or reservations. Storage control changes enter pending until acknowledged. A label-only edit preserves the current state and storage control revision. Retry preserves desired state.
 func (c *Client) CommandContribution(ctx context.Context, id string, params *CommandContributionParams, body CommandContributionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewCommandContributionRequest(c.Server, id, params, body)
 	if err != nil {
@@ -1780,7 +1797,7 @@ type ClientWithResponsesInterface interface {
 	// CommandContributionWithBodyWithResponse performs a POST /api/v1/storage-contributions/{id}/commands (the `CommandContribution` operationId) request,
 	// with any type of body and a specified content type.
 	//
-	// Desired revision precondition required. pause/resume/exit/revoke/retry carry no conditions or consent. configure may update limits, the private display_label, or both. Updating limits preserves the existing until. configure and renew verify current provider quota when they increase the declared contribution or reduce the personal reserve. A label-only configure may omit conditions. renew requires complete conditions and exact current consent. reopen reactivates a cleanly exited contribution with complete conditions and exact current consent, reusing its permanent binding ID and validating the limit against current provider quota. Exit is irreversible until exited and completion requires no recorded replicas, used bytes or reservations. Accepted state is pending until acknowledged. Retry preserves desired state.
+	// Edit revision precondition required. pause/resume/exit/revoke/retry carry no conditions or consent. configure may update limits, the private display_label, or both. Updating limits preserves the existing until. configure and renew verify current provider quota when they increase the declared contribution or reduce the personal reserve. A label-only configure may omit conditions. renew requires complete conditions and exact current consent. reopen reactivates a cleanly exited contribution with complete conditions and exact current consent, reusing its permanent binding ID and validating the limit against current provider quota. Exit is irreversible until exited and completion requires no recorded replicas, used bytes or reservations. Storage control changes enter pending until acknowledged. A label-only edit preserves the current state and storage control revision. Retry preserves desired state.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	CommandContributionWithBodyWithResponse(ctx context.Context, id string, params *CommandContributionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CommandContributionResponse, error)
@@ -1788,7 +1805,7 @@ type ClientWithResponsesInterface interface {
 	// CommandContributionWithResponse performs a POST /api/v1/storage-contributions/{id}/commands (the `CommandContribution` operationId) request.
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
-	// Desired revision precondition required. pause/resume/exit/revoke/retry carry no conditions or consent. configure may update limits, the private display_label, or both. Updating limits preserves the existing until. configure and renew verify current provider quota when they increase the declared contribution or reduce the personal reserve. A label-only configure may omit conditions. renew requires complete conditions and exact current consent. reopen reactivates a cleanly exited contribution with complete conditions and exact current consent, reusing its permanent binding ID and validating the limit against current provider quota. Exit is irreversible until exited and completion requires no recorded replicas, used bytes or reservations. Accepted state is pending until acknowledged. Retry preserves desired state.
+	// Edit revision precondition required. pause/resume/exit/revoke/retry carry no conditions or consent. configure may update limits, the private display_label, or both. Updating limits preserves the existing until. configure and renew verify current provider quota when they increase the declared contribution or reduce the personal reserve. A label-only configure may omit conditions. renew requires complete conditions and exact current consent. reopen reactivates a cleanly exited contribution with complete conditions and exact current consent, reusing its permanent binding ID and validating the limit against current provider quota. Exit is irreversible until exited and completion requires no recorded replicas, used bytes or reservations. Storage control changes enter pending until acknowledged. A label-only edit preserves the current state and storage control revision. Retry preserves desired state.
 	CommandContributionWithResponse(ctx context.Context, id string, params *CommandContributionParams, body CommandContributionJSONRequestBody, reqEditors ...RequestEditorFn) (*CommandContributionResponse, error)
 }
 
@@ -2768,7 +2785,7 @@ func (c *ClientWithResponses) GetContributionWithResponse(ctx context.Context, i
 // CommandContributionWithBodyWithResponse performs a POST /api/v1/storage-contributions/{id}/commands (the `CommandContribution` operationId) request,
 // with any type of body and a specified content type.
 //
-// Desired revision precondition required. pause/resume/exit/revoke/retry carry no conditions or consent. configure may update limits, the private display_label, or both. Updating limits preserves the existing until. configure and renew verify current provider quota when they increase the declared contribution or reduce the personal reserve. A label-only configure may omit conditions. renew requires complete conditions and exact current consent. reopen reactivates a cleanly exited contribution with complete conditions and exact current consent, reusing its permanent binding ID and validating the limit against current provider quota. Exit is irreversible until exited and completion requires no recorded replicas, used bytes or reservations. Accepted state is pending until acknowledged. Retry preserves desired state.
+// Edit revision precondition required. pause/resume/exit/revoke/retry carry no conditions or consent. configure may update limits, the private display_label, or both. Updating limits preserves the existing until. configure and renew verify current provider quota when they increase the declared contribution or reduce the personal reserve. A label-only configure may omit conditions. renew requires complete conditions and exact current consent. reopen reactivates a cleanly exited contribution with complete conditions and exact current consent, reusing its permanent binding ID and validating the limit against current provider quota. Exit is irreversible until exited and completion requires no recorded replicas, used bytes or reservations. Storage control changes enter pending until acknowledged. A label-only edit preserves the current state and storage control revision. Retry preserves desired state.
 //
 // Returns a wrapper object for the known response body format(s).
 func (c *ClientWithResponses) CommandContributionWithBodyWithResponse(ctx context.Context, id string, params *CommandContributionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CommandContributionResponse, error) {
@@ -2782,7 +2799,7 @@ func (c *ClientWithResponses) CommandContributionWithBodyWithResponse(ctx contex
 // CommandContributionWithResponse performs a POST /api/v1/storage-contributions/{id}/commands (the `CommandContribution` operationId) request.
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
-// Desired revision precondition required. pause/resume/exit/revoke/retry carry no conditions or consent. configure may update limits, the private display_label, or both. Updating limits preserves the existing until. configure and renew verify current provider quota when they increase the declared contribution or reduce the personal reserve. A label-only configure may omit conditions. renew requires complete conditions and exact current consent. reopen reactivates a cleanly exited contribution with complete conditions and exact current consent, reusing its permanent binding ID and validating the limit against current provider quota. Exit is irreversible until exited and completion requires no recorded replicas, used bytes or reservations. Accepted state is pending until acknowledged. Retry preserves desired state.
+// Edit revision precondition required. pause/resume/exit/revoke/retry carry no conditions or consent. configure may update limits, the private display_label, or both. Updating limits preserves the existing until. configure and renew verify current provider quota when they increase the declared contribution or reduce the personal reserve. A label-only configure may omit conditions. renew requires complete conditions and exact current consent. reopen reactivates a cleanly exited contribution with complete conditions and exact current consent, reusing its permanent binding ID and validating the limit against current provider quota. Exit is irreversible until exited and completion requires no recorded replicas, used bytes or reservations. Storage control changes enter pending until acknowledged. A label-only edit preserves the current state and storage control revision. Retry preserves desired state.
 func (c *ClientWithResponses) CommandContributionWithResponse(ctx context.Context, id string, params *CommandContributionParams, body CommandContributionJSONRequestBody, reqEditors ...RequestEditorFn) (*CommandContributionResponse, error) {
 	rsp, err := c.CommandContribution(ctx, id, params, body, reqEditors...)
 	if err != nil {
