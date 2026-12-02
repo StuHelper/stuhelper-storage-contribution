@@ -131,12 +131,9 @@ func (s *Service) recordDenied(ctx context.Context, p Principal, action, target 
 	})
 }
 func (s *Service) validConditions(c Conditions) bool {
-	return s.validConditionsWithLimit(c, s.cfg.Policy.MaxBytes)
-}
-func (s *Service) validConditionsWithLimit(c Conditions, maxBytes int64) bool {
 	now := s.now()
 	p := s.cfg.Policy
-	return c.LimitBytes >= p.MinBytes && c.LimitBytes <= maxBytes && c.PersonalReserve >= 0 && c.PersonalReserve <= 1<<46 && !c.Until.Before(now.Add(time.Duration(p.MinTermSeconds)*time.Second)) && !c.Until.After(now.Add(time.Duration(p.MaxTermSeconds)*time.Second))
+	return c.LimitBytes >= p.MinBytes && c.LimitBytes <= p.MaxBytes && c.PersonalReserve >= 0 && c.PersonalReserve <= 1<<46 && !c.Until.Before(now.Add(time.Duration(p.MinTermSeconds)*time.Second)) && !c.Until.After(now.Add(time.Duration(p.MaxTermSeconds)*time.Second))
 }
 
 func (s *Service) validateCreateInput(q CreateRequest) error {

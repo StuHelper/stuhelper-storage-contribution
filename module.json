@@ -27,6 +27,7 @@
     ],
     "CONTRIB-04": [
       "integration_test.go#TestExpiryStatisticsAndPermanentBinding",
+      "historical_binding_test.go#TestHistoricalAdoptionReceiptSurvivesUpgradeAndBindingWrites",
       "view_statistics_test.go#TestRevokeExcludesCleanRecordAndTracksUnconfirmedCleanup",
       "view_statistics_test.go#TestViewDynamicReasonsClockSkewAndExitOverdue",
       "worker_reconciliation_test.go#TestExitCompletesWhenCustodyAuthorizationAlreadyExpired",
