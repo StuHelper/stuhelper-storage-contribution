@@ -488,9 +488,6 @@ func (s *Service) Create(ctx context.Context, p Principal, key string, q CreateR
 	})
 }
 func (s *Service) reopen(ctx context.Context, p Principal, id, key string, q CommandRequest) (View, error) {
-	if !identifier.MatchString(key) || !identifier.MatchString(id) {
-		return View{}, ErrInput
-	}
 	replayKey := hash([]any{p, "contributions.manage", id, key})
 
 	var instanceID string
@@ -582,7 +579,7 @@ func (s *Service) reopen(ctx context.Context, p Principal, id, key string, q Com
 	})
 }
 func (s *Service) Command(ctx context.Context, p Principal, id, key string, q CommandRequest) (View, error) {
-	if q.Revision < 1 || !contributionID(id) {
+	if q.Revision < 1 || !contributionID(id) || !idempotencyKey.MatchString(key) {
 		return View{}, ErrInput
 	}
 	label, hasLabel, e := sanitizeDisplayLabel(q.DisplayLabel)
