@@ -78,19 +78,19 @@ CREATE OR REPLACE FUNCTION contribution.audit_project() RETURNS trigger LANGUAGE
  NEW.audit_actor=CASE WHEN COALESCE(NEW.data->'actor'->>'issuer','')='' OR COALESCE(NEW.data->'actor'->>'subject','')='' THEN 'unknown' ELSE translate(rtrim(replace(encode(convert_to(NEW.data->'actor'->>'issuer','UTF8'),'base64'),E'\n',''),'='),'+/','-_')||':'||translate(rtrim(replace(encode(convert_to(NEW.data->'actor'->>'subject','UTF8'),'base64'),E'\n',''),'='),'+/','-_') END;
  NEW.audit_target=COALESCE(NULLIF(NEW.data->'event'->>'subject',''),NULLIF(NEW.data->>'target',''),'unknown');
  NEW.audit_action=COALESCE(NULLIF(NEW.data->'event'->>'type',''),NULLIF(NEW.data->>'action',''),'unknown');
- NEW.audit_school=COALESCE(NULLIF(NEW.data->>'school',''),NULLIF(NEW.audit_school,''),'*');
+ NEW.audit_school='*';
  NEW.audit_time=COALESCE((NEW.data->'event'->>'time')::timestamptz,(NEW.data->>'time')::timestamptz,now());
  RETURN NEW;
 END $$;
 CREATE OR REPLACE TRIGGER contribution_audit_project BEFORE INSERT OR UPDATE ON contribution.audit FOR EACH ROW EXECUTE FUNCTION contribution.audit_project();
--- Historical envelopes predate the projection columns. Scope comes from
--- the owning contribution when it is still present, including worker events.
+-- Contributions are platform-wide. Preserve raw historical envelopes while
+-- rebuilding old projections that treated the authentication issuer as a school.
 DO $$
 BEGIN
- IF EXISTS(SELECT 1 FROM contribution.audit WHERE audit_action='unknown' AND COALESCE(data->'event'->>'type',data->>'action','') <> '') THEN
-  UPDATE contribution.audit a SET audit_school=COALESCE(NULLIF(a.data->>'school',''),
-    (SELECT c.data->'Owner'->>'issuer' FROM contribution.contributions c WHERE c.id=a.data->'event'->>'subject'),'*')
-  WHERE audit_action='unknown' AND COALESCE(data->'event'->>'type',data->>'action','') <> '';
+ IF EXISTS(SELECT 1 FROM contribution.audit WHERE audit_school<>'*' OR
+   (audit_action='unknown' AND COALESCE(data->'event'->>'type',data->>'action','')<>'')) THEN
+  UPDATE contribution.audit SET audit_school='*' WHERE audit_school<>'*' OR
+    (audit_action='unknown' AND COALESCE(data->'event'->>'type',data->>'action','')<>'');
  END IF;
 END $$;
 CREATE OR REPLACE FUNCTION contribution.audit_invalidate() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$ BEGIN UPDATE contribution.audit_retention SET revision=revision+1 WHERE singleton; RETURN NULL; END $$;

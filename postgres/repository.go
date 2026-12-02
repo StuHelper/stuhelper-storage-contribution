@@ -113,10 +113,6 @@ func (t *transaction) Audit(a contribution.AuditEntry) error {
 	if result == "" {
 		result = "unknown"
 	}
-	school := a.School
-	if school == "" {
-		school = "*"
-	}
 	target := a.Target
 	if target == "" {
 		target = "unknown"
@@ -125,10 +121,9 @@ func (t *transaction) Audit(a contribution.AuditEntry) error {
 		Actor      contribution.Principal        `json:"actor"`
 		Action     string                        `json:"action"`
 		Target     string                        `json:"target"`
-		School     string                        `json:"school"`
 		Time       time.Time                     `json:"time"`
 		Transition *contribution.AuditTransition `json:"transition,omitempty"`
-	}{a.Actor, a.Action, target, school, a.Time.UTC(), a.Transition}, a.ID, a.Reason, result)
+	}{a.Actor, a.Action, target, a.Time.UTC(), a.Transition}, a.ID, a.Reason, result)
 }
 func (r *Repository) Claim(ctx context.Context, worker string, now time.Time, lease time.Duration) (contribution.Job, error) {
 	var out contribution.Job

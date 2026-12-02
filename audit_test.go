@@ -12,17 +12,10 @@ import (
 	"time"
 )
 
-var auditor = contribution.Principal{Issuer: "urn:fixture", Subject: "auditor"}
-
 type auditAwarePolicy struct{}
 
 func (auditAwarePolicy) Authorize(_ context.Context, actor contribution.Principal, action string, a contribution.Access) error {
 	switch {
-	case action == "contributions.audit.read":
-		if actor == auditor {
-			return nil
-		}
-		return contribution.ErrDenied
 	case strings.HasPrefix(action, "contributions.operations."):
 		if actor == operator {
 			return nil
@@ -82,20 +75,8 @@ func TestStructuredAuditDeniedAttemptsAndSnapshotPagination(t *testing.T) {
 	}
 	h.clock.Add(time.Second)
 
-	// 4. Audit read permission isolation: contributor, system actor, and operations admin are ALL denied ReadAudit!
-	baseReq := auditquery.Request{
-		Scopes: []auditquery.Scope{{School: "*", Group: "*", Module: "storage-contribution"}},
-		Until:  h.clock.Now().Add(time.Hour),
-		Limit:  50,
-	}
-	for _, unauthorized := range []contribution.Principal{user, system, operator} {
-		if _, err := h.s.ReadAudit(h.ctx, unauthorized, baseReq); !errors.Is(err, contribution.ErrDenied) {
-			t.Fatalf("expected ErrDenied for %v reading audit, got %v", unauthorized, err)
-		}
-	}
-
-	// 5. Dedicated auditor reads structured audit records with pagination, target/action/school filters, and snapshot isolation.
-	page1, err := h.s.ReadAudit(h.ctx, auditor, auditquery.Request{
+	// Read the repository port with the scope already intersected by the host.
+	page1, err := h.repo.ReadAudit(h.ctx, auditquery.Request{
 		Scopes: []auditquery.Scope{{School: "*", Group: "*", Module: "storage-contribution"}},
 		Until:  h.clock.Now().Add(time.Hour),
 		Limit:  2,
@@ -111,7 +92,7 @@ func TestStructuredAuditDeniedAttemptsAndSnapshotPagination(t *testing.T) {
 		t.Fatal(err)
 	}
 	last := page1.Records[len(page1.Records)-1]
-	page2, err := h.s.ReadAudit(h.ctx, auditor, auditquery.Request{
+	page2, err := h.repo.ReadAudit(h.ctx, auditquery.Request{
 		Scopes:   []auditquery.Scope{{School: "*", Group: "*", Module: "storage-contribution"}},
 		Until:    h.clock.Now().Add(time.Hour),
 		Snapshot: page1.Snapshot,
@@ -131,7 +112,6 @@ func TestStructuredAuditDeniedAttemptsAndSnapshotPagination(t *testing.T) {
 	hasRetried := false
 	hasOpsRead := false
 	hasDeniedGet := false
-	hasDeniedAuditRead := false
 	for _, rec := range allSnapshot {
 		if rec.Source != "storage-contribution" || rec.Scope.Module != "storage-contribution" {
 			t.Fatalf("unexpected audit source/module: %+v", rec)
@@ -145,18 +125,16 @@ func TestStructuredAuditDeniedAttemptsAndSnapshotPagination(t *testing.T) {
 		if rec.Action == "contributions.read" && rec.Target == v.ID && rec.Result == "denied" && rec.Reason == "permission_denied" {
 			hasDeniedGet = true
 		}
-		if rec.Action == "contributions.audit.read" && rec.Target == "audit" && rec.Result == "denied" {
-			hasDeniedAuditRead = true
-		}
+
 	}
-	if !hasRetried || !hasOpsRead || !hasDeniedGet || !hasDeniedAuditRead {
-		t.Fatalf("missing expected audit entries: retried=%v opsRead=%v deniedGet=%v deniedAudit=%v records=%+v",
-			hasRetried, hasOpsRead, hasDeniedGet, hasDeniedAuditRead, allSnapshot)
+	if !hasRetried || !hasOpsRead || !hasDeniedGet {
+		t.Fatalf("missing expected audit entries: retried=%v opsRead=%v deniedGet=%v records=%+v",
+			hasRetried, hasOpsRead, hasDeniedGet, allSnapshot)
 	}
 
-	// Filter by target=v.ID and school=urn:fixture
-	scopedTarget, err := h.s.ReadAudit(h.ctx, auditor, auditquery.Request{
-		Scopes: []auditquery.Scope{{School: "urn:fixture", Group: "*", Module: "storage-contribution"}},
+	// Filter by target and action within the platform scope.
+	scopedTarget, err := h.repo.ReadAudit(h.ctx, auditquery.Request{
+		Scopes: []auditquery.Scope{{School: "*", Group: "*", Module: "storage-contribution"}},
 		Target: v.ID,
 		Action: "contribution.operation_retried.v1",
 		Until:  h.clock.Now().Add(time.Hour),
@@ -170,12 +148,12 @@ func TestStructuredAuditDeniedAttemptsAndSnapshotPagination(t *testing.T) {
 	// Retention DELETE via migration/admin connection invalidates existing snapshot token!
 	_, err = h.admin.Exec(`DELETE FROM contribution.audit WHERE id=$1`, scopedTarget.Records[0].ID)
 	must(t, err)
-	if _, err := h.s.ReadAudit(h.ctx, auditor, auditquery.Request{
+	if _, err := h.repo.ReadAudit(h.ctx, auditquery.Request{
 		Scopes:   []auditquery.Scope{{School: "*", Group: "*", Module: "storage-contribution"}},
 		Until:    h.clock.Now().Add(time.Hour),
 		Snapshot: page1.Snapshot,
 		Limit:    10,
-	}); !errors.Is(err, contribution.ErrUnavailable) {
+	}); !errors.Is(err, auditquery.ErrUnavailable) {
 		t.Fatalf("expected invalidated snapshot after retention delete, got %v", err)
 	}
 }
@@ -186,17 +164,22 @@ func TestLegacyAuditProjectionAndLargeActiveSnapshot(t *testing.T) {
 	// Restore an envelope produced before structured audit fields existed.
 	_, err := h.admin.Exec(`DROP TRIGGER contribution_audit_project ON contribution.audit`)
 	must(t, err)
-	_, err = h.admin.Exec(`INSERT INTO contribution.audit(id,data) VALUES('legacy-envelope',jsonb_build_object('actor',jsonb_build_object('issuer','fixture','subject','worker'),'event',jsonb_build_object('subject',$1::text,'type','legacy.action','time','2000-01-01T00:00:00Z')))`, v.ID)
+	_, err = h.admin.Exec(`INSERT INTO contribution.audit(id,data) VALUES('legacy-envelope',jsonb_build_object('actor',jsonb_build_object('issuer','fixture','subject','worker'),'school','urn:fixture','event',jsonb_build_object('subject',$1::text,'type','legacy.action','time','2000-01-01T00:00:00Z')))`, v.ID)
 	must(t, err)
 	for range 2 {
 		_, err = h.admin.Exec(cp.Schema)
 		must(t, err)
 	}
-	request := auditquery.Request{Scopes: []auditquery.Scope{{School: user.Issuer, Group: "*", Module: "storage-contribution"}}, Target: v.ID, Action: "legacy.action", Until: time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC), Limit: 10}
+	request := auditquery.Request{Scopes: []auditquery.Scope{{School: "*", Group: "*", Module: "storage-contribution"}}, Target: v.ID, Action: "legacy.action", Until: time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC), Limit: 10}
 	first, err := h.repo.ReadAudit(h.ctx, request)
 	must(t, err)
-	if len(first.Records) != 1 || first.Records[0].Actor == "unknown" || first.Records[0].ID != "legacy-envelope" {
+	if len(first.Records) != 1 || first.Records[0].Actor == "unknown" || first.Records[0].ID != "legacy-envelope" || first.Records[0].Scope.School != "*" {
 		t.Fatal(first)
+	}
+	oldIssuer := request
+	oldIssuer.Scopes = []auditquery.Scope{{School: "urn:fixture", Group: "*", Module: "storage-contribution"}}
+	if scoped, err := h.repo.ReadAudit(h.ctx, oldIssuer); err != nil || len(scoped.Records) != 0 {
+		t.Fatalf("issuer was still accepted as a school scope: %+v (%v)", scoped, err)
 	}
 	for range 70 {
 		tx, err := h.admin.BeginTx(h.ctx, nil)

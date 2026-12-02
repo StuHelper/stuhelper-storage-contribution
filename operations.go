@@ -20,7 +20,7 @@ func (s *Service) Options(ctx context.Context, p Principal, n int, after string)
 	defer cancel()
 	if e := s.authorize(ctx, p, "contributions.read", Record{Owner: p}); e != nil {
 		if errors.Is(e, ErrDenied) {
-			s.recordDenied(ctx, p, "contributions.read", "options", p.Issuer)
+			s.recordDenied(ctx, p, "contributions.read", "options")
 		}
 		return out, e
 	}
@@ -81,7 +81,7 @@ func (s *Service) Options(ctx context.Context, p Principal, n int, after string)
 	hints := s.store.ContributionAccountHints(ctx, s.cfg.Actor, owners)
 	if e := s.authorize(ctx, p, "contributions.read", Record{Owner: p}); e != nil {
 		if errors.Is(e, ErrDenied) {
-			s.recordDenied(ctx, p, "contributions.read", "options", p.Issuer)
+			s.recordDenied(ctx, p, "contributions.read", "options")
 		}
 		return Candidates{}, e
 	}
@@ -146,12 +146,12 @@ func (s *Service) OperationsFiltered(ctx context.Context, p Principal, f Operati
 	})
 	if err != nil {
 		if errors.Is(err, ErrDenied) {
-			s.recordDenied(ctx, p, "contributions.operations.read", "operations", p.Issuer)
+			s.recordDenied(ctx, p, "contributions.operations.read", "operations")
 		}
 		return Page{}, err
 	}
 	err = s.repo.Transaction(ctx, func(tx Transaction) error {
-		return tx.Audit(AuditEntry{ID: s.nextAuditID("operations-read", p, "contributions.operations.read", "operations"), Actor: p, Action: "contributions.operations.read", Target: "operations", School: "*", Result: "success", Time: s.now()})
+		return tx.Audit(AuditEntry{ID: s.nextAuditID("operations-read", p, "contributions.operations.read", "operations"), Actor: p, Action: "contributions.operations.read", Target: "operations", Result: "success", Time: s.now()})
 	})
 	if err != nil {
 		return Page{}, err

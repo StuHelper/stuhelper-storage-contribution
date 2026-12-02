@@ -288,7 +288,6 @@ type AuditEntry struct {
 	Actor      Principal
 	Action     string
 	Target     string
-	School     string
 	Reason     string
 	Result     string
 	Time       time.Time
