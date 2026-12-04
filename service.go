@@ -59,8 +59,8 @@ func New(r Repository, a Authorizer, st Store, c Config) (*Service, error) {
 	if r == nil || a == nil || st == nil || !c.Actor.Valid() || c.Clock == nil || e != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || !identifier.MatchString(p.Terms.Version) || !digestPattern.MatchString(p.Terms.Digest) || len(p.Adapters) == 0 || len(p.Adapters) > 20 || p.MinBytes < 1 || p.MaxBytes < p.MinBytes || p.MaxBytes > 1<<46 || p.MinTermSeconds < 1 || p.MaxTermSeconds < p.MinTermSeconds || p.MaxTermSeconds > 366*86400 || p.ExitTargetSeconds < 1 || p.ExitTargetSeconds > 366*86400 || p.MaxPerOwner < 1 || p.MaxPerOwner > 100 || c.MaxContributions < p.MaxPerOwner || c.MaxContributions > registryLimit || c.MaxAttempts < 1 || c.MaxAttempts > 10 || c.OperationTimeout < time.Second || c.OperationTimeout > time.Minute || c.Lease < 2*c.OperationTimeout || c.Lease > 10*time.Minute || c.RefreshInterval < time.Second || c.RefreshInterval > time.Hour || time.Duration(p.ObservationMaxAgeSeconds)*time.Second < 2*c.RefreshInterval || p.ObservationMaxAgeSeconds > 3600 || c.StatisticsCacheTTL > time.Minute || p.RenewalNoticeSeconds < 1 || p.RenewalNoticeSeconds > 366*86400 || c.ActivationWindow < time.Minute || c.ActivationWindow > 30*24*time.Hour || c.MaxOwnerActivations < p.MaxPerOwner || c.MaxOwnerActivations > 200 {
 		return nil, ErrInput
 	}
-	for _, adapter := range p.Adapters {
-		if !identifier.MatchString(adapter) {
+	for i, adapter := range p.Adapters {
+		if !identifier.MatchString(adapter) || slices.Contains(p.Adapters[:i], adapter) {
 			return nil, ErrInput
 		}
 	}
@@ -94,7 +94,6 @@ func sanitizeDisplayLabel(raw *string) (string, bool, error) {
 	return cleaned, true, nil
 }
 func (s *Service) now() time.Time { return s.cfg.Clock().UTC() }
-func (s *Service) Policy() Policy { p := s.cfg.Policy; p.Adapters = slices.Clone(p.Adapters); return p }
 func (s *Service) authorize(ctx context.Context, p Principal, action string, r Record) error {
 	admin := action == "contributions.operations.read" || action == "contributions.operations.retry"
 	system := action == "contributions.maintenance"
@@ -130,20 +129,19 @@ func (s *Service) recordDenied(ctx context.Context, p Principal, action, target 
 		})
 	})
 }
-func (s *Service) validConditions(c Conditions) bool {
+func (s *Service) validConditions(c Conditions, p Policy) bool {
 	now := s.now()
-	p := s.cfg.Policy
 	return c.LimitBytes >= p.MinBytes && c.LimitBytes <= p.MaxBytes && c.PersonalReserve >= 0 && c.PersonalReserve <= 1<<46 && !c.Until.Before(now.Add(time.Duration(p.MinTermSeconds)*time.Second)) && !c.Until.After(now.Add(time.Duration(p.MaxTermSeconds)*time.Second))
 }
 
-func (s *Service) validateCreateInput(q CreateRequest) error {
+func (s *Service) validateCreateInput(q CreateRequest, policy Policy) error {
 	if !s.validConsent(q.Consent) {
 		return detailErr(ErrInput, "terms_version_mismatch")
 	}
-	if q.Conditions.LimitBytes < s.cfg.Policy.MinBytes || q.Conditions.LimitBytes > s.cfg.Policy.MaxBytes || q.Conditions.PersonalReserve < 0 || q.Conditions.PersonalReserve > 1<<46 {
+	if q.Conditions.LimitBytes < policy.MinBytes || q.Conditions.LimitBytes > policy.MaxBytes || q.Conditions.PersonalReserve < 0 || q.Conditions.PersonalReserve > 1<<46 {
 		return detailErr(ErrInput, "limit_out_of_range")
 	}
-	if !s.validConditions(q.Conditions) {
+	if !s.validConditions(q.Conditions, policy) {
 		return detailErr(ErrInput, "term_out_of_range")
 	}
 	return nil
@@ -242,14 +240,14 @@ func recordActivation(existing []time.Time, since, now time.Time) []time.Time {
 	}
 	return append(out, now)
 }
-func (s *Service) checkAdmissionBudget(tx Transaction, p Principal, existing []time.Time) ([]time.Time, error) {
+func (s *Service) checkAdmissionBudget(tx Transaction, p Principal, existing []time.Time, maxPerOwner int) ([]time.Time, error) {
 	now := s.now()
 	since := now.Add(-s.cfg.ActivationWindow)
 	total, owned, e := tx.Counts(p)
 	if e != nil {
 		return nil, e
 	}
-	if owned >= s.cfg.Policy.MaxPerOwner {
+	if owned >= maxPerOwner {
 		return nil, detailErr(ErrConflict, "owner_quota_exceeded")
 	}
 	if total >= s.cfg.MaxContributions {
@@ -408,9 +406,13 @@ func (s *Service) Create(ctx context.Context, p Principal, key string, q CreateR
 	}
 	var previous View
 	var found bool
+	var policy Policy
 	e = s.repo.Transaction(ctx, func(tx Transaction) error {
 		var err error
 		previous, found, err = s.replay(tx, hash([]any{p, action, "", key}), q)
+		if err == nil && !found {
+			policy, err = s.currentPolicy(tx)
+		}
 		return err
 	})
 	if e != nil {
@@ -420,7 +422,7 @@ func (s *Service) Create(ctx context.Context, p Principal, key string, q CreateR
 		previous.AccountHint = s.accountHint(ctx, q.InstanceID, p)
 		return previous, nil
 	}
-	if err := s.validateCreateInput(q); err != nil {
+	if err := s.validateCreateInput(q, policy); err != nil {
 		return View{}, err
 	}
 	// Verify ownership outside the database transaction. The mutation rechecks
@@ -439,7 +441,7 @@ func (s *Service) Create(ctx context.Context, p Principal, key string, q CreateR
 	if snapshot.InstanceID != q.InstanceID {
 		return View{}, ErrInput
 	}
-	if !slices.Contains(s.cfg.Policy.Adapters, snapshot.Adapter) {
+	if !slices.Contains(policy.Adapters, snapshot.Adapter) {
 		return View{}, detailErr(ErrInput, "instance_not_eligible")
 	}
 	capacity, e := s.ownerCapacity(ctx, p, q.InstanceID)
@@ -447,8 +449,15 @@ func (s *Service) Create(ctx context.Context, p Principal, key string, q CreateR
 		return View{}, e
 	}
 	return s.mutationLocked(ctx, p, "contributions.create", "", key, true, q, func(tx Transaction, r *Record) error {
-		if err := s.validateCreateInput(q); err != nil {
+		policy, err := s.currentPolicy(tx)
+		if err != nil {
 			return err
+		}
+		if err := s.validateCreateInput(q, policy); err != nil {
+			return err
+		}
+		if !slices.Contains(policy.Adapters, snapshot.Adapter) {
+			return detailErr(ErrInput, "instance_not_eligible")
 		}
 		if !snapshot.Authorized || !snapshot.AuthorizationExpiresAt.After(s.now()) || snapshot.State != "paused" || snapshot.Control != nil || snapshot.UsedBytes != 0 || snapshot.ReservedBytes != 0 || snapshot.RemainingReplicas != 0 {
 			return detailErr(ErrConflict, "instance_not_eligible")
@@ -462,7 +471,7 @@ func (s *Service) Create(ctx context.Context, p Principal, key string, q CreateR
 		if e := validateProviderLimit(capacity, q.Conditions); e != nil {
 			return e
 		}
-		activations, e := s.checkAdmissionBudget(tx, p, nil)
+		activations, e := s.checkAdmissionBudget(tx, p, nil, policy.MaxPerOwner)
 		if e != nil {
 			return e
 		}
@@ -483,6 +492,7 @@ func (s *Service) reopen(ctx context.Context, p Principal, id, key string, q Com
 
 	var instanceID string
 	var replayed *View
+	var policy Policy
 	precheck, cancelPrecheck := context.WithTimeout(ctx, s.cfg.OperationTimeout)
 	err := s.repo.Transaction(precheck, func(tx Transaction) error {
 		if e := tx.Lock("replay:" + replayKey); e != nil {
@@ -507,7 +517,11 @@ func (s *Service) reopen(ctx context.Context, p Principal, id, key string, q Com
 		if r.View.Revision != q.Revision || r.View.State != "exited" {
 			return ErrConflict
 		}
-		if q.Conditions == nil || q.Consent == nil || !s.validConditions(*q.Conditions) || !s.validConsent(*q.Consent) {
+		policy, e = s.currentPolicy(tx)
+		if e != nil {
+			return e
+		}
+		if q.Conditions == nil || q.Consent == nil || !s.validConditions(*q.Conditions, policy) || !s.validConsent(*q.Consent) {
 			return ErrInput
 		}
 		return nil
@@ -526,7 +540,7 @@ func (s *Service) reopen(ctx context.Context, p Principal, id, key string, q Com
 	if e != nil {
 		return View{}, storeError(e)
 	}
-	if snapshot.InstanceID != instanceID || !slices.Contains(s.cfg.Policy.Adapters, snapshot.Adapter) {
+	if snapshot.InstanceID != instanceID || !slices.Contains(policy.Adapters, snapshot.Adapter) {
 		return View{}, ErrInput
 	}
 	capacity, e := s.ownerCapacity(lookup, p, instanceID)
@@ -538,7 +552,11 @@ func (s *Service) reopen(ctx context.Context, p Principal, id, key string, q Com
 		if v.Revision != q.Revision || v.State != "exited" {
 			return ErrConflict
 		}
-		if q.Conditions == nil || q.Consent == nil || !s.validConditions(*q.Conditions) || !s.validConsent(*q.Consent) {
+		policy, err := s.currentPolicy(tx)
+		if err != nil {
+			return err
+		}
+		if !slices.Contains(policy.Adapters, snapshot.Adapter) || q.Conditions == nil || q.Consent == nil || !s.validConditions(*q.Conditions, policy) || !s.validConsent(*q.Consent) {
 			return ErrInput
 		}
 		if !snapshot.Authorized || !snapshot.AuthorizationExpiresAt.After(s.now()) || (snapshot.State != "paused" && snapshot.State != "draining") || (snapshot.Control != nil && (snapshot.Control.ID != v.ID || snapshot.Control.State == "revoked")) || snapshot.UsedBytes != 0 || snapshot.ReservedBytes != 0 || snapshot.RemainingReplicas != 0 {
@@ -547,7 +565,7 @@ func (s *Service) reopen(ctx context.Context, p Principal, id, key string, q Com
 		if e := validateProviderLimit(capacity, *q.Conditions); e != nil {
 			return e
 		}
-		activations, e := s.checkAdmissionBudget(tx, p, r.Activations)
+		activations, e := s.checkAdmissionBudget(tx, p, r.Activations, policy.MaxPerOwner)
 		if e != nil {
 			return e
 		}
@@ -581,7 +599,8 @@ func (s *Service) Command(ctx context.Context, p Principal, id, key string, q Co
 	}
 	ctx, cancel := context.WithTimeout(ctx, s.cfg.OperationTimeout)
 	defer cancel()
-	return s.mutation(ctx, p, "contributions.manage", id, key, q, func(_ Transaction, r *Record) error {
+	usesPolicy := q.Action == "exit" || q.Action == "renew" || (q.Action == "configure" && q.Conditions != nil)
+	return s.mutationLocked(ctx, p, "contributions.manage", id, key, usesPolicy, q, func(tx Transaction, r *Record) error {
 		v := &r.View
 		if v.Revision != q.Revision {
 			return detailErr(ErrConflict, "revision_conflict")
@@ -607,7 +626,11 @@ func (s *Service) Command(ctx context.Context, p Principal, id, key string, q Co
 			if v.DesiredState != "active" && v.DesiredState != "paused" {
 				return detailErr(ErrConflict, "invalid_state_transition")
 			}
-			s.exit(v)
+			policy, err := s.currentPolicy(tx)
+			if err != nil {
+				return err
+			}
+			s.exit(v, policy.ExitTargetSeconds)
 		case "revoke":
 			if v.DesiredState == "revoked" {
 				return detailErr(ErrConflict, "invalid_state_transition")
@@ -636,11 +659,15 @@ func (s *Service) Command(ctx context.Context, p Principal, id, key string, q Co
 			if q.Conditions == nil {
 				return ErrInput
 			}
-			if q.Conditions.LimitBytes < s.cfg.Policy.MinBytes || q.Conditions.LimitBytes > s.cfg.Policy.MaxBytes || q.Conditions.PersonalReserve < 0 || q.Conditions.PersonalReserve > 1<<46 {
+			policy, err := s.currentPolicy(tx)
+			if err != nil {
+				return err
+			}
+			if q.Conditions.LimitBytes < policy.MinBytes || q.Conditions.LimitBytes > policy.MaxBytes || q.Conditions.PersonalReserve < 0 || q.Conditions.PersonalReserve > 1<<46 {
 				return detailErr(ErrInput, "limit_out_of_range")
 			}
 			if v.Observation != nil && q.Conditions.LimitBytes < v.Observation.UsedBytes+v.Observation.ReservedBytes {
-				return limitBelowOccupiedErr(max(s.cfg.Policy.MinBytes, v.Observation.UsedBytes+v.Observation.ReservedBytes))
+				return limitBelowOccupiedErr(max(policy.MinBytes, v.Observation.UsedBytes+v.Observation.ReservedBytes))
 			}
 			if q.Action == "configure" {
 				if !q.Conditions.Until.Equal(v.Conditions.Until) || !q.Conditions.Until.After(s.now()) {
@@ -650,7 +677,7 @@ func (s *Service) Command(ctx context.Context, p Principal, id, key string, q Co
 				if q.Consent == nil || !s.validConsent(*q.Consent) {
 					return detailErr(ErrInput, "terms_version_mismatch")
 				}
-				if !s.validConditions(*q.Conditions) || !q.Conditions.Until.After(v.Conditions.Until) {
+				if !s.validConditions(*q.Conditions, policy) || !q.Conditions.Until.After(v.Conditions.Until) {
 					return detailErr(ErrInput, "term_out_of_range")
 				}
 				v.Consent = s.cfg.Policy.Terms
@@ -673,10 +700,10 @@ func (s *Service) Command(ctx context.Context, p Principal, id, key string, q Co
 		return nil
 	})
 }
-func (s *Service) exit(v *View) {
+func (s *Service) exit(v *View, targetSeconds int64) {
 	v.DesiredState = "exiting"
 	now := s.now()
-	target := now.Add(time.Duration(s.cfg.Policy.ExitTargetSeconds) * time.Second)
+	target := now.Add(time.Duration(targetSeconds) * time.Second)
 	v.ExitRequestedAt = &now
 	v.ExitTargetAt = &target
 	if v.Observation != nil && v.ExitInitialReplicas == nil {

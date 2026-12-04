@@ -46,7 +46,7 @@ func (p *policy) Authorize(_ context.Context, actor contribution.Principal, acti
 	if p.denied[action] {
 		return contribution.ErrDenied
 	}
-	if strings.HasPrefix(action, "contributions.operations.") {
+	if strings.HasPrefix(action, "contributions.operations.") || action == contribution.ManagePolicy {
 		if actor == operator {
 			return nil
 		}
@@ -232,7 +232,7 @@ func newFixture(t *testing.T) *fixture {
 	_, e = admin.Exec(cp.Schema + sp.Schema + `CREATE SCHEMA billing; REVOKE ALL ON SCHEMA billing FROM PUBLIC; CREATE TABLE billing.private(id int);`)
 	must(t, e)
 	_, e = admin.Exec(fmt.Sprintf(`CREATE ROLE %s LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE; CREATE ROLE %s LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
- GRANT USAGE ON SCHEMA contribution TO %s; GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA contribution TO %s; REVOKE UPDATE,DELETE,TRUNCATE ON contribution.audit FROM %s; REVOKE INSERT,UPDATE,DELETE,TRUNCATE ON contribution.audit_retention FROM %s;
+ GRANT USAGE ON SCHEMA contribution TO %s; GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA contribution TO %s; REVOKE UPDATE,DELETE,TRUNCATE ON contribution.audit,contribution.policy_revisions FROM %s; REVOKE INSERT,UPDATE,DELETE,TRUNCATE ON contribution.audit_retention FROM %s;
  GRANT USAGE ON SCHEMA storage TO %s; GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA storage TO %s; REVOKE UPDATE,DELETE,TRUNCATE ON storage.audit FROM %s; REVOKE INSERT,UPDATE,DELETE,TRUNCATE ON storage.audit_retention FROM %s;
  REVOKE ALL ON SCHEMA public FROM PUBLIC;`, role, storageRole, role, role, role, role, storageRole, storageRole, storageRole, storageRole))
 	must(t, e)

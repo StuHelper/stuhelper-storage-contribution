@@ -24,6 +24,10 @@ func (s *Service) Options(ctx context.Context, p Principal, n int, after string)
 		}
 		return out, e
 	}
+	policy, err := s.Policy(ctx)
+	if err != nil {
+		return Candidates{}, err
+	}
 	// Storage can return short or empty pages with a continuation after its
 	// own authorization-expiry filter. Continue until we have a visible lookahead.
 	const batchSize = 100
@@ -46,7 +50,7 @@ func (s *Service) Options(ctx context.Context, p Principal, n int, after string)
 			return Candidates{}, err
 		}
 		for _, item := range page.Items {
-			if !bound[item.ID] && slices.Contains(s.cfg.Policy.Adapters, item.Adapter) {
+			if !bound[item.ID] && slices.Contains(policy.Adapters, item.Adapter) {
 				out.Items = append(out.Items, Candidate{ContributionCandidate: item})
 				if len(out.Items) > n {
 					break

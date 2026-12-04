@@ -158,6 +158,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/storage-contributions/admin/policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Reads the current contribution settings and registered adapter choices. Requires the platform-wide contributions.policy.manage capability. Revision zero is seeded from deployment configuration. */
+        get: operations["getContributionAdminPolicy"];
+        /** @description Updates the contribution settings under the given revision. Requires platform-wide contributions.policy.manage and records the action and actor automatically. Existing commitments and computed exit deadlines are retained. */
+        put: operations["setContributionAdminPolicy"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -481,6 +499,42 @@ export interface components {
         OwnerPage: {
             items: components["schemas"]["OwnerContribution"][];
             next_cursor: string;
+        };
+        PolicyControls: {
+            /** @description Registered adapters enabled for future admissions. An empty list pauses new admissions. */
+            adapters: string[];
+            /** Format: int64 */
+            min_bytes: number;
+            /** Format: int64 */
+            max_bytes: number;
+            /** Format: int64 */
+            min_term_seconds: number;
+            /** Format: int64 */
+            max_term_seconds: number;
+            /** Format: int64 */
+            exit_target_seconds: number;
+            /** Format: int32 */
+            max_per_owner: number;
+        };
+        PolicyRevision: {
+            /** Format: int64 */
+            revision: number;
+            settings: components["schemas"]["PolicyControls"];
+        };
+        PolicyUpdate: {
+            /** Format: int64 */
+            expected_revision: number;
+            settings: components["schemas"]["PolicyControls"];
+        };
+        AdminPolicy: {
+            current: components["schemas"]["PolicyRevision"];
+            /** @description Deployment-registered adapter options. */
+            registered_adapters: string[];
+            /**
+             * Format: int32
+             * @description Upper limit from registry and activation budgets.
+             */
+            max_per_owner_ceiling: number;
         };
     };
     responses: never;
@@ -1248,6 +1302,133 @@ export interface operations {
                 };
             };
             /** @description Revision, binding or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Dependency unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getContributionAdminPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current policy revision */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPolicy"];
+                };
+            };
+            /** @description Invalid request or unavailable adapter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Current policy permission denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Dependency unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    setContributionAdminPolicy: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PolicyUpdate"];
+            };
+        };
+        responses: {
+            /** @description Saved policy revision or original idempotent receipt */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyRevision"];
+                };
+            };
+            /** @description Invalid request or unavailable adapter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Current policy permission denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Revision or idempotency conflict */
             409: {
                 headers: {
                     [name: string]: unknown;

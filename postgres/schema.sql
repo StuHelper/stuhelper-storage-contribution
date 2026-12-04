@@ -88,6 +88,12 @@ CREATE OR REPLACE TRIGGER contribution_audit_invalidate AFTER UPDATE OR DELETE O
 CREATE INDEX IF NOT EXISTS contribution_audit_query_order ON contribution.audit(audit_time DESC,(id::text) COLLATE "C" DESC);
 CREATE INDEX IF NOT EXISTS contribution_audit_target_order ON contribution.audit(audit_target,audit_time DESC,(id::text) COLLATE "C" DESC);
 
+CREATE TABLE IF NOT EXISTS contribution.policy_revisions (
+ revision bigint PRIMARY KEY CHECK (revision > 0),
+ request_key text NOT NULL UNIQUE,
+ data jsonb NOT NULL
+);
+
 REVOKE ALL ON SCHEMA contribution FROM PUBLIC;
 REVOKE ALL ON ALL TABLES IN SCHEMA contribution FROM PUBLIC;
 

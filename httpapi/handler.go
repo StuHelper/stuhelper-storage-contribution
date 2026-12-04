@@ -110,7 +110,28 @@ func New(s *contribution.Service, a Authenticator) (http.Handler, error) {
 		if e := checkQuery(r); e != nil {
 			return nil, e
 		}
-		return s.Policy(), nil
+		return s.Policy(r.Context())
+	})
+	mount("GET "+base+"/admin/policy", false, 200, func(r *http.Request, p contribution.Principal) (any, error) {
+		if err := checkQuery(r); err != nil {
+			return nil, err
+		}
+		return s.GetAdminPolicy(r.Context(), p)
+	})
+	mount("PUT "+base+"/admin/policy", false, 200, func(r *http.Request, p contribution.Principal) (any, error) {
+		if err := checkQuery(r); err != nil {
+			return nil, err
+		}
+		var body struct {
+			ExpectedRevision *int64                       `json:"expected_revision"`
+			Settings         *contribution.PolicyControls `json:"settings"`
+		}
+		if err := decode(r, &body); err != nil || body.ExpectedRevision == nil || body.Settings == nil {
+			return nil, contribution.ErrInput
+		}
+		return s.SetAdminPolicy(r.Context(), p, r.Header.Get("Idempotency-Key"), contribution.PolicyUpdate{
+			ExpectedRevision: *body.ExpectedRevision, Settings: *body.Settings,
+		})
 	})
 	mount("GET "+base+"/statistics", true, 200, func(r *http.Request, _ contribution.Principal) (any, error) {
 		if e := checkQuery(r); e != nil {

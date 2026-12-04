@@ -128,9 +128,20 @@ func (s *Service) Sweep(ctx context.Context, n int, after string) (string, error
 			next = rs[len(rs)-1].View.ID
 		}
 		now := s.now()
+		var exitTargetSeconds int64
 		for _, item := range rs {
 			if !expiredConsent(item.View, now) {
 				continue
+			}
+			if exitTargetSeconds == 0 {
+				if e = tx.Lock("registry"); e != nil {
+					return e
+				}
+				policy, err := s.currentPolicy(tx)
+				if err != nil {
+					return err
+				}
+				exitTargetSeconds = policy.ExitTargetSeconds
 			}
 			load := tx.Record
 			if scan, ok := tx.(interface{ TrySweepRecord(string) (Record, error) }); ok {
@@ -147,7 +158,7 @@ func (s *Service) Sweep(ctx context.Context, n int, after string) (string, error
 			if !expiredConsent(*v, now) {
 				continue
 			}
-			s.exit(v)
+			s.exit(v, exitTargetSeconds)
 			v.changeControl()
 			v.Reason = "consent_expired"
 			if e = s.recordTransition(ctx, tx, s.cfg.Actor, "contribution.expired.v1", &r); e != nil {

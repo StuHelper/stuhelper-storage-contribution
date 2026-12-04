@@ -310,6 +310,9 @@ type Repository interface {
 // Lock order is replay -> registry -> record -> job. Claim only locks a job, commits,
 // then starts external work; a storage request never holds a module transaction.
 type Transaction interface {
+	CurrentPolicyRevision() (PolicyRevision, error)
+	PolicyRevisionByRequest(string) (PolicyWrite, error)
+	AppendPolicyRevision(PolicyWrite) error
 	UnsettledOwnerClosures(Principal, int) ([]Record, error)
 	BoundInstances(Principal, []string) (map[string]bool, error)
 	Lock(string) error

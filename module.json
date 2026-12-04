@@ -91,6 +91,10 @@
       "capacity_test.go#TestContributionExpansionRejectsInvalidCapacityBeforeRecording",
       "capacity_test.go#TestProviderQuotaDropBeforeApplyDoesNotOpenWrites",
       "usage_fraction_test.go#TestLegacyPollTimestampIsNotReportedAsProviderReadTime"
+    ],
+    "CONTRIB-19": [
+      "policy_settings_test.go#TestContributionAdminPolicyAuthorizationAndRevision",
+      "policy_settings_test.go#TestContributionAdminPolicyPersistsAcrossServicesWithoutRewritingCommitments"
     ]
   }
 }

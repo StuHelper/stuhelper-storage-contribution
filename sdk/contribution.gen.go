@@ -449,6 +449,17 @@ func (e ListContributionOperationsParamsReason) Valid() bool {
 	}
 }
 
+// AdminPolicy defines model for AdminPolicy.
+type AdminPolicy struct {
+	Current PolicyRevision `json:"current"`
+
+	// MaxPerOwnerCeiling Upper limit from registry and activation budgets.
+	MaxPerOwnerCeiling int32 `json:"max_per_owner_ceiling"`
+
+	// RegisteredAdapters Deployment-registered adapter options.
+	RegisteredAdapters []string `json:"registered_adapters"`
+}
+
 // Candidate defines model for Candidate.
 type Candidate struct {
 	// AccountHint Available only to the owner. Masked identifier from the bound provider account. For BHpan, replace each middle character of a login name of five or more characters with an asterisk, preserving the first two and last two. For shorter names, show asterisks followed by the last character (including a leading asterisk for a one-character login). Omitted when the account fact is unavailable.
@@ -697,6 +708,30 @@ type Policy struct {
 	Terms                    Terms    `json:"terms"`
 }
 
+// PolicyControls defines model for PolicyControls.
+type PolicyControls struct {
+	// Adapters Registered adapters enabled for future admissions. An empty list pauses new admissions.
+	Adapters          []string `json:"adapters"`
+	ExitTargetSeconds int64    `json:"exit_target_seconds"`
+	MaxBytes          int64    `json:"max_bytes"`
+	MaxPerOwner       int32    `json:"max_per_owner"`
+	MaxTermSeconds    int64    `json:"max_term_seconds"`
+	MinBytes          int64    `json:"min_bytes"`
+	MinTermSeconds    int64    `json:"min_term_seconds"`
+}
+
+// PolicyRevision defines model for PolicyRevision.
+type PolicyRevision struct {
+	Revision int64          `json:"revision"`
+	Settings PolicyControls `json:"settings"`
+}
+
+// PolicyUpdate defines model for PolicyUpdate.
+type PolicyUpdate struct {
+	ExpectedRevision int64          `json:"expected_revision"`
+	Settings         PolicyControls `json:"settings"`
+}
+
 // ProviderCapacity Provider quota for the account owned by the current principal. The three byte counts are all null when the reading is unavailable.
 type ProviderCapacity struct {
 	// ObservedAt Time of the last successful quota read. Null when a successful read has not been recorded.
@@ -763,6 +798,11 @@ type CreateContributionParams struct {
 	IdempotencyKey string `json:"Idempotency-Key"`
 }
 
+// SetContributionAdminPolicyParams defines parameters for SetContributionAdminPolicy.
+type SetContributionAdminPolicyParams struct {
+	IdempotencyKey string `json:"Idempotency-Key"`
+}
+
 // ListContributionOperationsParams defines parameters for ListContributionOperations.
 type ListContributionOperationsParams struct {
 	Limit   *int                                    `form:"limit,omitempty" json:"limit,omitempty"`
@@ -796,6 +836,9 @@ type CommandContributionParams struct {
 
 // CreateContributionJSONRequestBody defines body for CreateContribution for application/json ContentType.
 type CreateContributionJSONRequestBody = CreateRequest
+
+// SetContributionAdminPolicyJSONRequestBody defines body for SetContributionAdminPolicy for application/json ContentType.
+type SetContributionAdminPolicyJSONRequestBody = PolicyUpdate
 
 // RetryContributionOperationJSONRequestBody defines body for RetryContributionOperation for application/json ContentType.
 type RetryContributionOperationJSONRequestBody = RetryRequest
@@ -894,6 +937,23 @@ type ClientInterface interface {
 	// Bind a previously verified, paused, empty contributor instance belonging to the current principal. Exact current terms consent required. Never accepts supplier credentials. Returns pending until storage acknowledges. Check current permission and the retained idempotency result before storage lookup. Missing and inaccessible storage instances return 404. A current provider quota result must cover the declared contribution plus personal reserve and the storage instance safety margin.
 	CreateContribution(ctx context.Context, params *CreateContributionParams, body CreateContributionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetContributionAdminPolicy performs a GET /api/v1/storage-contributions/admin/policy (the `GetContributionAdminPolicy` operationId) request.
+	//
+	// Reads the current contribution settings and registered adapter choices. Requires the platform-wide contributions.policy.manage capability. Revision zero is seeded from deployment configuration.
+	GetContributionAdminPolicy(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetContributionAdminPolicyWithBody performs a PUT /api/v1/storage-contributions/admin/policy (the `SetContributionAdminPolicy` operationId) request,
+	// with any type of body and a specified content type.
+	//
+	// Updates the contribution settings under the given revision. Requires platform-wide contributions.policy.manage and records the action and actor automatically. Existing commitments and computed exit deadlines are retained.
+	SetContributionAdminPolicyWithBody(ctx context.Context, params *SetContributionAdminPolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetContributionAdminPolicy performs a PUT /api/v1/storage-contributions/admin/policy (the `SetContributionAdminPolicy` operationId) request.
+	// Takes a body of the `application/json` content type.
+	//
+	// Updates the contribution settings under the given revision. Requires platform-wide contributions.policy.manage and records the action and actor automatically. Existing commitments and computed exit deadlines are retained.
+	SetContributionAdminPolicy(ctx context.Context, params *SetContributionAdminPolicyParams, body SetContributionAdminPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListContributionOperations performs a GET /api/v1/storage-contributions/operations (the `ListContributionOperations` operationId) request.
 	//
 	// Dedicated current administrator read permission required. Pagination includes only records in the current administrator read scope. No identity or custody fields.
@@ -986,6 +1046,53 @@ func (c *Client) CreateContributionWithBody(ctx context.Context, params *CreateC
 // Bind a previously verified, paused, empty contributor instance belonging to the current principal. Exact current terms consent required. Never accepts supplier credentials. Returns pending until storage acknowledges. Check current permission and the retained idempotency result before storage lookup. Missing and inaccessible storage instances return 404. A current provider quota result must cover the declared contribution plus personal reserve and the storage instance safety margin.
 func (c *Client) CreateContribution(ctx context.Context, params *CreateContributionParams, body CreateContributionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewCreateContributionRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetContributionAdminPolicy performs a GET /api/v1/storage-contributions/admin/policy (the `GetContributionAdminPolicy` operationId) request.
+//
+// Reads the current contribution settings and registered adapter choices. Requires the platform-wide contributions.policy.manage capability. Revision zero is seeded from deployment configuration.
+func (c *Client) GetContributionAdminPolicy(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetContributionAdminPolicyRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetContributionAdminPolicyWithBody performs a PUT /api/v1/storage-contributions/admin/policy (the `SetContributionAdminPolicy` operationId) request,
+// with any type of body and a specified content type.
+//
+// Updates the contribution settings under the given revision. Requires platform-wide contributions.policy.manage and records the action and actor automatically. Existing commitments and computed exit deadlines are retained.
+func (c *Client) SetContributionAdminPolicyWithBody(ctx context.Context, params *SetContributionAdminPolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetContributionAdminPolicyRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetContributionAdminPolicy performs a PUT /api/v1/storage-contributions/admin/policy (the `SetContributionAdminPolicy` operationId) request.
+// Takes a body of the `application/json` content type.
+//
+// Updates the contribution settings under the given revision. Requires platform-wide contributions.policy.manage and records the action and actor automatically. Existing commitments and computed exit deadlines are retained.
+func (c *Client) SetContributionAdminPolicy(ctx context.Context, params *SetContributionAdminPolicyParams, body SetContributionAdminPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetContributionAdminPolicyRequest(c.Server, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -1247,6 +1354,86 @@ func NewCreateContributionRequestWithBody(server string, params *CreateContribut
 	}
 
 	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("Idempotency-Key", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewGetContributionAdminPolicyRequest constructs an http.Request for the GetContributionAdminPolicy method
+func NewGetContributionAdminPolicyRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/storage-contributions/admin/policy")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewSetContributionAdminPolicyRequest calls the generic SetContributionAdminPolicy builder with application/json body
+func NewSetContributionAdminPolicyRequest(server string, params *SetContributionAdminPolicyParams, body SetContributionAdminPolicyJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetContributionAdminPolicyRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewSetContributionAdminPolicyRequestWithBody constructs an http.Request for the SetContributionAdminPolicy method, with any body, and a specified content type
+func NewSetContributionAdminPolicyRequestWithBody(server string, params *SetContributionAdminPolicyParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/storage-contributions/admin/policy")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
 	if err != nil {
 		return nil, err
 	}
@@ -1737,6 +1924,27 @@ type ClientWithResponsesInterface interface {
 	// Bind a previously verified, paused, empty contributor instance belonging to the current principal. Exact current terms consent required. Never accepts supplier credentials. Returns pending until storage acknowledges. Check current permission and the retained idempotency result before storage lookup. Missing and inaccessible storage instances return 404. A current provider quota result must cover the declared contribution plus personal reserve and the storage instance safety margin.
 	CreateContributionWithResponse(ctx context.Context, params *CreateContributionParams, body CreateContributionJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateContributionResponse, error)
 
+	// GetContributionAdminPolicyWithResponse performs a GET /api/v1/storage-contributions/admin/policy (the `GetContributionAdminPolicy` operationId) request.
+	//
+	// Reads the current contribution settings and registered adapter choices. Requires the platform-wide contributions.policy.manage capability. Revision zero is seeded from deployment configuration.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	GetContributionAdminPolicyWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetContributionAdminPolicyResponse, error)
+
+	// SetContributionAdminPolicyWithBodyWithResponse performs a PUT /api/v1/storage-contributions/admin/policy (the `SetContributionAdminPolicy` operationId) request,
+	// with any type of body and a specified content type.
+	//
+	// Updates the contribution settings under the given revision. Requires platform-wide contributions.policy.manage and records the action and actor automatically. Existing commitments and computed exit deadlines are retained.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	SetContributionAdminPolicyWithBodyWithResponse(ctx context.Context, params *SetContributionAdminPolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetContributionAdminPolicyResponse, error)
+
+	// SetContributionAdminPolicyWithResponse performs a PUT /api/v1/storage-contributions/admin/policy (the `SetContributionAdminPolicy` operationId) request.
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Updates the contribution settings under the given revision. Requires platform-wide contributions.policy.manage and records the action and actor automatically. Existing commitments and computed exit deadlines are retained.
+	SetContributionAdminPolicyWithResponse(ctx context.Context, params *SetContributionAdminPolicyParams, body SetContributionAdminPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*SetContributionAdminPolicyResponse, error)
+
 	// ListContributionOperationsWithResponse performs a GET /api/v1/storage-contributions/operations (the `ListContributionOperations` operationId) request.
 	//
 	// Dedicated current administrator read permission required. Pagination includes only records in the current administrator read scope. No identity or custody fields.
@@ -1968,6 +2176,151 @@ func (r CreateContributionResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r CreateContributionResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetContributionAdminPolicyResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AdminPolicy
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetContributionAdminPolicyResponse) GetJSON200() *AdminPolicy {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r GetContributionAdminPolicyResponse) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetContributionAdminPolicyResponse) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetContributionAdminPolicyResponse) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r GetContributionAdminPolicyResponse) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r GetContributionAdminPolicyResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetContributionAdminPolicyResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetContributionAdminPolicyResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetContributionAdminPolicyResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SetContributionAdminPolicyResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *PolicyRevision
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetContributionAdminPolicyResponse) GetJSON200() *PolicyRevision {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r SetContributionAdminPolicyResponse) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r SetContributionAdminPolicyResponse) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r SetContributionAdminPolicyResponse) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r SetContributionAdminPolicyResponse) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r SetContributionAdminPolicyResponse) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r SetContributionAdminPolicyResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetContributionAdminPolicyResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetContributionAdminPolicyResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetContributionAdminPolicyResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -2677,6 +3030,45 @@ func (c *ClientWithResponses) CreateContributionWithResponse(ctx context.Context
 	return ParseCreateContributionResponse(rsp)
 }
 
+// GetContributionAdminPolicyWithResponse performs a GET /api/v1/storage-contributions/admin/policy (the `GetContributionAdminPolicy` operationId) request.
+//
+// Reads the current contribution settings and registered adapter choices. Requires the platform-wide contributions.policy.manage capability. Revision zero is seeded from deployment configuration.
+//
+// Returns a wrapper object for the known response body format(s).
+func (c *ClientWithResponses) GetContributionAdminPolicyWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetContributionAdminPolicyResponse, error) {
+	rsp, err := c.GetContributionAdminPolicy(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetContributionAdminPolicyResponse(rsp)
+}
+
+// SetContributionAdminPolicyWithBodyWithResponse performs a PUT /api/v1/storage-contributions/admin/policy (the `SetContributionAdminPolicy` operationId) request,
+// with any type of body and a specified content type.
+//
+// Updates the contribution settings under the given revision. Requires platform-wide contributions.policy.manage and records the action and actor automatically. Existing commitments and computed exit deadlines are retained.
+//
+// Returns a wrapper object for the known response body format(s).
+func (c *ClientWithResponses) SetContributionAdminPolicyWithBodyWithResponse(ctx context.Context, params *SetContributionAdminPolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetContributionAdminPolicyResponse, error) {
+	rsp, err := c.SetContributionAdminPolicyWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetContributionAdminPolicyResponse(rsp)
+}
+
+// SetContributionAdminPolicyWithResponse performs a PUT /api/v1/storage-contributions/admin/policy (the `SetContributionAdminPolicy` operationId) request.
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Updates the contribution settings under the given revision. Requires platform-wide contributions.policy.manage and records the action and actor automatically. Existing commitments and computed exit deadlines are retained.
+func (c *ClientWithResponses) SetContributionAdminPolicyWithResponse(ctx context.Context, params *SetContributionAdminPolicyParams, body SetContributionAdminPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*SetContributionAdminPolicyResponse, error) {
+	rsp, err := c.SetContributionAdminPolicy(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetContributionAdminPolicyResponse(rsp)
+}
+
 // ListContributionOperationsWithResponse performs a GET /api/v1/storage-contributions/operations (the `ListContributionOperations` operationId) request.
 //
 // Dedicated current administrator read permission required. Pagination includes only records in the current administrator read scope. No identity or custody fields.
@@ -2923,6 +3315,121 @@ func ParseCreateContributionResponse(rsp *http.Response) (*CreateContributionRes
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetContributionAdminPolicyResponse parses an HTTP response from a GetContributionAdminPolicyWithResponse call
+func ParseGetContributionAdminPolicyResponse(rsp *http.Response) (*GetContributionAdminPolicyResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetContributionAdminPolicyResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AdminPolicy
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSetContributionAdminPolicyResponse parses an HTTP response from a SetContributionAdminPolicyWithResponse call
+func ParseSetContributionAdminPolicyResponse(rsp *http.Response) (*SetContributionAdminPolicyResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetContributionAdminPolicyResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest PolicyRevision
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
 		var dest Error

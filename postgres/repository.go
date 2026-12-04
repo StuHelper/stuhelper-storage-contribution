@@ -154,6 +154,11 @@ func (r *Repository) CheckRuntime(ctx context.Context) error {
 	if e != nil || !readAudit || !writeAudit || changeAudit {
 		return contribution.ErrDenied
 	}
+	var readPolicy, writePolicy, changePolicy bool
+	e = r.DB.QueryRowContext(ctx, `SELECT has_table_privilege(current_user,'contribution.policy_revisions','SELECT'),has_table_privilege(current_user,'contribution.policy_revisions','INSERT'),has_table_privilege(current_user,'contribution.policy_revisions','UPDATE,DELETE,TRUNCATE')`).Scan(&readPolicy, &writePolicy, &changePolicy)
+	if e != nil || !readPolicy || !writePolicy || changePolicy {
+		return contribution.ErrDenied
+	}
 	var readEpoch, changeEpoch bool
 	e = r.DB.QueryRowContext(ctx, `SELECT has_table_privilege(current_user,'contribution.audit_retention','SELECT'),has_table_privilege(current_user,'contribution.audit_retention','INSERT,UPDATE,DELETE,TRUNCATE')`).Scan(&readEpoch, &changeEpoch)
 	if e != nil || !readEpoch || changeEpoch {
