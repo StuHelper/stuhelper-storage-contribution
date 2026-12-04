@@ -113,10 +113,19 @@ func New(s *contribution.Service, a Authenticator) (http.Handler, error) {
 		return s.Policy(r.Context())
 	})
 	mount("GET "+base+"/admin/policy", false, 200, func(r *http.Request, p contribution.Principal) (any, error) {
-		if err := checkQuery(r); err != nil {
+		if err := checkQuery(r, "include"); err != nil {
 			return nil, err
 		}
-		return s.GetAdminPolicy(r.Context(), p)
+		query := r.URL.Query()
+		includeNotice := query.Get("include") == "renewal_notice"
+		if query.Has("include") && !includeNotice {
+			return nil, contribution.ErrInput
+		}
+		policy, err := s.GetAdminPolicy(r.Context(), p)
+		if !includeNotice {
+			policy.Current.Settings.RenewalNoticeSeconds = nil
+		}
+		return policy, err
 	})
 	mount("PUT "+base+"/admin/policy", false, 200, func(r *http.Request, p contribution.Principal) (any, error) {
 		if err := checkQuery(r); err != nil {
@@ -129,9 +138,13 @@ func New(s *contribution.Service, a Authenticator) (http.Handler, error) {
 		if err := decode(r, &body); err != nil || body.ExpectedRevision == nil || body.Settings == nil {
 			return nil, contribution.ErrInput
 		}
-		return s.SetAdminPolicy(r.Context(), p, r.Header.Get("Idempotency-Key"), contribution.PolicyUpdate{
+		policy, err := s.SetAdminPolicy(r.Context(), p, r.Header.Get("Idempotency-Key"), contribution.PolicyUpdate{
 			ExpectedRevision: *body.ExpectedRevision, Settings: *body.Settings,
 		})
+		if body.Settings.RenewalNoticeSeconds == nil {
+			policy.Settings.RenewalNoticeSeconds = nil
+		}
+		return policy, err
 	})
 	mount("GET "+base+"/statistics", true, 200, func(r *http.Request, _ contribution.Principal) (any, error) {
 		if e := checkQuery(r); e != nil {

@@ -10,13 +10,14 @@ const ManagePolicy = "contributions.policy.manage"
 const policyTarget = "contribution-policy"
 
 type PolicyControls struct {
-	Adapters          []string `json:"adapters"`
-	MinBytes          int64    `json:"min_bytes"`
-	MaxBytes          int64    `json:"max_bytes"`
-	MinTermSeconds    int64    `json:"min_term_seconds"`
-	MaxTermSeconds    int64    `json:"max_term_seconds"`
-	ExitTargetSeconds int64    `json:"exit_target_seconds"`
-	MaxPerOwner       int      `json:"max_per_owner"`
+	Adapters             []string `json:"adapters"`
+	MinBytes             int64    `json:"min_bytes"`
+	MaxBytes             int64    `json:"max_bytes"`
+	MinTermSeconds       int64    `json:"min_term_seconds"`
+	MaxTermSeconds       int64    `json:"max_term_seconds"`
+	ExitTargetSeconds    int64    `json:"exit_target_seconds"`
+	MaxPerOwner          int      `json:"max_per_owner"`
+	RenewalNoticeSeconds *int64   `json:"renewal_notice_seconds,omitempty"`
 }
 
 type PolicyRevision struct {
@@ -46,6 +47,7 @@ func controls(policy Policy) PolicyControls {
 		Adapters: slices.Clone(policy.Adapters), MinBytes: policy.MinBytes, MaxBytes: policy.MaxBytes,
 		MinTermSeconds: policy.MinTermSeconds, MaxTermSeconds: policy.MaxTermSeconds,
 		ExitTargetSeconds: policy.ExitTargetSeconds, MaxPerOwner: policy.MaxPerOwner,
+		RenewalNoticeSeconds: &policy.RenewalNoticeSeconds,
 	}
 }
 
@@ -54,6 +56,9 @@ func (c PolicyControls) apply(p Policy) Policy {
 	p.MinBytes, p.MaxBytes = c.MinBytes, c.MaxBytes
 	p.MinTermSeconds, p.MaxTermSeconds = c.MinTermSeconds, c.MaxTermSeconds
 	p.ExitTargetSeconds, p.MaxPerOwner = c.ExitTargetSeconds, c.MaxPerOwner
+	if c.RenewalNoticeSeconds != nil {
+		p.RenewalNoticeSeconds = *c.RenewalNoticeSeconds
+	}
 	return p
 }
 
@@ -82,6 +87,10 @@ func (s *Service) effectiveControls(saved PolicyControls) PolicyControls {
 		return !slices.Contains(s.cfg.Policy.Adapters, adapter)
 	})
 	saved.MaxPerOwner = min(saved.MaxPerOwner, s.policyOwnerCeiling())
+	if saved.RenewalNoticeSeconds == nil {
+		baseline := s.cfg.Policy.RenewalNoticeSeconds
+		saved.RenewalNoticeSeconds = &baseline
+	}
 	return saved
 }
 
@@ -138,7 +147,8 @@ func (s *Service) validatePolicy(q PolicyUpdate) error {
 		c.MinBytes < 1 || c.MaxBytes < c.MinBytes || c.MaxBytes > 1<<46 ||
 		c.MinTermSeconds < 1 || c.MaxTermSeconds < c.MinTermSeconds || c.MaxTermSeconds > 366*86400 ||
 		c.ExitTargetSeconds < 1 || c.ExitTargetSeconds > 366*86400 ||
-		c.MaxPerOwner < 1 || c.MaxPerOwner > s.policyOwnerCeiling() {
+		c.MaxPerOwner < 1 || c.MaxPerOwner > s.policyOwnerCeiling() ||
+		(c.RenewalNoticeSeconds != nil && (*c.RenewalNoticeSeconds < 1 || *c.RenewalNoticeSeconds > 366*86400)) {
 		return ErrInput
 	}
 	for i, adapter := range c.Adapters {
@@ -192,7 +202,11 @@ func (s *Service) SetAdminPolicy(ctx context.Context, actor Principal, key strin
 		if current.Revision != q.ExpectedRevision {
 			return detailErr(ErrConflict, "revision_conflict")
 		}
-		out = PolicyRevision{Revision: current.Revision + 1, Settings: q.Settings}
+		settings := q.Settings
+		if settings.RenewalNoticeSeconds == nil {
+			settings.RenewalNoticeSeconds = s.effectiveControls(current.Settings).RenewalNoticeSeconds
+		}
+		out = PolicyRevision{Revision: current.Revision + 1, Settings: settings}
 		if err = tx.AppendPolicyRevision(PolicyWrite{out, requestKey, requestHash}); err != nil {
 			return err
 		}

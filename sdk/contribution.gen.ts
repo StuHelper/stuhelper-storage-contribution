@@ -167,7 +167,7 @@ export interface paths {
         };
         /** @description Reads the current contribution settings and registered adapter choices. Requires the platform-wide contributions.policy.manage capability. Revision zero is seeded from deployment configuration. */
         get: operations["getContributionAdminPolicy"];
-        /** @description Updates the contribution settings under the given revision. Requires platform-wide contributions.policy.manage and records the action and actor automatically. Existing commitments and computed exit deadlines are retained. */
+        /** @description Updates the contribution settings under the given revision. Requires platform-wide contributions.policy.manage and records the action and actor automatically. Existing commitments and computed exit deadlines are retained. Omit renewal_notice_seconds to keep the current notice period. The response includes the value when the request sets it. */
         put: operations["setContributionAdminPolicy"];
         post?: never;
         delete?: never;
@@ -515,6 +515,11 @@ export interface components {
             exit_target_seconds: number;
             /** Format: int32 */
             max_per_owner: number;
+            /**
+             * Format: int64
+             * @description Lead time for the owner’s consent and custody renewal reminders, in seconds. Omission keeps the current value.
+             */
+            renewal_notice_seconds?: number;
         };
         PolicyRevision: {
             /** Format: int64 */
@@ -1323,7 +1328,10 @@ export interface operations {
     };
     getContributionAdminPolicy: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Opt in to the renewal notice setting. The default response omits it. */
+                include?: "renewal_notice";
+            };
             header?: never;
             path?: never;
             cookie?: never;

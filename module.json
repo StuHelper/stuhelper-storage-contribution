@@ -94,7 +94,8 @@
     ],
     "CONTRIB-19": [
       "policy_settings_test.go#TestContributionAdminPolicyAuthorizationAndRevision",
-      "policy_settings_test.go#TestContributionAdminPolicyPersistsAcrossServicesWithoutRewritingCommitments"
+      "policy_settings_test.go#TestContributionAdminPolicyPersistsAcrossServicesWithoutRewritingCommitments",
+      "warnings_events_test.go#TestContributionRenewalNoticeFollowsPublishedPolicy"
     ]
   }
 }

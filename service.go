@@ -335,7 +335,11 @@ func (s *Service) mutationLocked(ctx context.Context, p Principal, action, id, k
 			}
 		}
 		if action == "contributions.create" || action == "contributions.manage" {
-			out = s.ownerView(r)
+			policy, err := s.currentPolicy(tx)
+			if err != nil {
+				return err
+			}
+			out = s.ownerView(r, policy.RenewalNoticeSeconds)
 		} else {
 			out = s.view(r)
 		}
@@ -761,12 +765,12 @@ func clampSafeJS(v int64) int64 {
 	}
 	return v
 }
-func (s *Service) warnings(v View) []string {
+func (s *Service) warnings(v View, renewalNoticeSeconds int64) []string {
 	if v.State == "exited" || v.State == "revoked" {
 		return nil
 	}
 	now := s.now()
-	deadline := now.Add(time.Duration(s.cfg.Policy.RenewalNoticeSeconds) * time.Second)
+	deadline := now.Add(time.Duration(renewalNoticeSeconds) * time.Second)
 	var out []string
 	if (v.DesiredState == "active" || v.DesiredState == "paused") && v.Conditions.Until.After(now) && !v.Conditions.Until.After(deadline) {
 		out = append(out, "consent_expiring_soon")
@@ -826,9 +830,9 @@ func (s *Service) view(r Record) View {
 	v.Warnings = nil
 	return v
 }
-func (s *Service) ownerView(r Record) View {
+func (s *Service) ownerView(r Record, renewalNoticeSeconds int64) View {
 	v := s.view(r)
-	v.Warnings = s.warnings(v)
+	v.Warnings = s.warnings(v, renewalNoticeSeconds)
 	v.DisplayLabel = r.DisplayLabel
 	activeSecs := clampSafeJS(r.VerifiedActiveSeconds)
 	availHours := clampSafeJS(r.VerifiedAvailableByteHours)
@@ -867,20 +871,25 @@ func (s *Service) Get(ctx context.Context, p Principal, id string) (OwnerView, e
 	ctx, cancel := context.WithTimeout(ctx, s.cfg.OperationTimeout)
 	defer cancel()
 	var r Record
+	var policy Policy
 	e := s.repo.Transaction(ctx, func(tx Transaction) error {
 		var e error
 		r, e = tx.Record(id)
 		if e != nil {
 			return e
 		}
-		return s.authorize(ctx, p, "contributions.read", r)
+		if e = s.authorize(ctx, p, "contributions.read", r); e != nil {
+			return e
+		}
+		policy, e = s.currentPolicy(tx)
+		return e
 	})
 	if e == nil {
 		capacity, err := s.ownerCapacity(ctx, p, r.InstanceID)
 		if err != nil {
 			return OwnerView{}, err
 		}
-		view := s.ownerView(r)
+		view := s.ownerView(r, policy.RenewalNoticeSeconds)
 		view.AccountHint = s.accountHint(ctx, r.InstanceID, p)
 		e = s.authorize(ctx, p, "contributions.read", r)
 		if e == nil {
@@ -900,6 +909,7 @@ func (s *Service) List(ctx context.Context, p Principal, n int, after string) (O
 	ctx, cancel := context.WithTimeout(ctx, s.cfg.OperationTimeout)
 	defer cancel()
 	var records []Record
+	var policy Policy
 	e := s.repo.Transaction(ctx, func(tx Transaction) error {
 		if e := s.authorize(ctx, p, "contributions.read", Record{Owner: p}); e != nil {
 			return e
@@ -913,7 +923,10 @@ func (s *Service) List(ctx context.Context, p Principal, n int, after string) (O
 			out.NextCursor = rs[n-1].View.ID
 		}
 		records = rs
-		return nil
+		if len(records) > 0 {
+			policy, e = s.currentPolicy(tx)
+		}
+		return e
 	})
 	if e != nil {
 		if errors.Is(e, ErrDenied) {
@@ -940,7 +953,7 @@ func (s *Service) List(ctx context.Context, p Principal, n int, after string) (O
 		return OwnerPage{}, e
 	}
 	for _, r := range records {
-		view := s.ownerView(r)
+		view := s.ownerView(r, policy.RenewalNoticeSeconds)
 		view.AccountHint = hints[r.InstanceID]
 		out.Items = append(out.Items, ownerCapacityView(view, capacities[r.InstanceID]))
 	}

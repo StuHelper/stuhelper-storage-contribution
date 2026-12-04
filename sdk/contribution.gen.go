@@ -365,6 +365,21 @@ func (e StatisticsStatus) Valid() bool {
 	}
 }
 
+// Defines values for GetContributionAdminPolicyParamsInclude.
+const (
+	RenewalNotice GetContributionAdminPolicyParamsInclude = "renewal_notice"
+)
+
+// Valid indicates whether the value is a known member of the GetContributionAdminPolicyParamsInclude enum.
+func (e GetContributionAdminPolicyParamsInclude) Valid() bool {
+	switch e {
+	case RenewalNotice:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ListContributionOperationsParamsState.
 const (
 	ListContributionOperationsParamsStateActive  ListContributionOperationsParamsState = "active"
@@ -718,6 +733,9 @@ type PolicyControls struct {
 	MaxTermSeconds    int64    `json:"max_term_seconds"`
 	MinBytes          int64    `json:"min_bytes"`
 	MinTermSeconds    int64    `json:"min_term_seconds"`
+
+	// RenewalNoticeSeconds Lead time for the owner’s consent and custody renewal reminders, in seconds. Omission keeps the current value.
+	RenewalNoticeSeconds *int64 `json:"renewal_notice_seconds,omitempty"`
 }
 
 // PolicyRevision defines model for PolicyRevision.
@@ -797,6 +815,15 @@ type ListContributionsParams struct {
 type CreateContributionParams struct {
 	IdempotencyKey string `json:"Idempotency-Key"`
 }
+
+// GetContributionAdminPolicyParams defines parameters for GetContributionAdminPolicy.
+type GetContributionAdminPolicyParams struct {
+	// Include Opt in to the renewal notice setting. The default response omits it.
+	Include *GetContributionAdminPolicyParamsInclude `form:"include,omitempty" json:"include,omitempty"`
+}
+
+// GetContributionAdminPolicyParamsInclude defines parameters for GetContributionAdminPolicy.
+type GetContributionAdminPolicyParamsInclude string
 
 // SetContributionAdminPolicyParams defines parameters for SetContributionAdminPolicy.
 type SetContributionAdminPolicyParams struct {
@@ -940,18 +967,18 @@ type ClientInterface interface {
 	// GetContributionAdminPolicy performs a GET /api/v1/storage-contributions/admin/policy (the `GetContributionAdminPolicy` operationId) request.
 	//
 	// Reads the current contribution settings and registered adapter choices. Requires the platform-wide contributions.policy.manage capability. Revision zero is seeded from deployment configuration.
-	GetContributionAdminPolicy(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+	GetContributionAdminPolicy(ctx context.Context, params *GetContributionAdminPolicyParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// SetContributionAdminPolicyWithBody performs a PUT /api/v1/storage-contributions/admin/policy (the `SetContributionAdminPolicy` operationId) request,
 	// with any type of body and a specified content type.
 	//
-	// Updates the contribution settings under the given revision. Requires platform-wide contributions.policy.manage and records the action and actor automatically. Existing commitments and computed exit deadlines are retained.
+	// Updates the contribution settings under the given revision. Requires platform-wide contributions.policy.manage and records the action and actor automatically. Existing commitments and computed exit deadlines are retained. Omit renewal_notice_seconds to keep the current notice period. The response includes the value when the request sets it.
 	SetContributionAdminPolicyWithBody(ctx context.Context, params *SetContributionAdminPolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// SetContributionAdminPolicy performs a PUT /api/v1/storage-contributions/admin/policy (the `SetContributionAdminPolicy` operationId) request.
 	// Takes a body of the `application/json` content type.
 	//
-	// Updates the contribution settings under the given revision. Requires platform-wide contributions.policy.manage and records the action and actor automatically. Existing commitments and computed exit deadlines are retained.
+	// Updates the contribution settings under the given revision. Requires platform-wide contributions.policy.manage and records the action and actor automatically. Existing commitments and computed exit deadlines are retained. Omit renewal_notice_seconds to keep the current notice period. The response includes the value when the request sets it.
 	SetContributionAdminPolicy(ctx context.Context, params *SetContributionAdminPolicyParams, body SetContributionAdminPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListContributionOperations performs a GET /api/v1/storage-contributions/operations (the `ListContributionOperations` operationId) request.
@@ -1059,8 +1086,8 @@ func (c *Client) CreateContribution(ctx context.Context, params *CreateContribut
 // GetContributionAdminPolicy performs a GET /api/v1/storage-contributions/admin/policy (the `GetContributionAdminPolicy` operationId) request.
 //
 // Reads the current contribution settings and registered adapter choices. Requires the platform-wide contributions.policy.manage capability. Revision zero is seeded from deployment configuration.
-func (c *Client) GetContributionAdminPolicy(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewGetContributionAdminPolicyRequest(c.Server)
+func (c *Client) GetContributionAdminPolicy(ctx context.Context, params *GetContributionAdminPolicyParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetContributionAdminPolicyRequest(c.Server, params)
 	if err != nil {
 		return nil, err
 	}
@@ -1074,7 +1101,7 @@ func (c *Client) GetContributionAdminPolicy(ctx context.Context, reqEditors ...R
 // SetContributionAdminPolicyWithBody performs a PUT /api/v1/storage-contributions/admin/policy (the `SetContributionAdminPolicy` operationId) request,
 // with any type of body and a specified content type.
 //
-// Updates the contribution settings under the given revision. Requires platform-wide contributions.policy.manage and records the action and actor automatically. Existing commitments and computed exit deadlines are retained.
+// Updates the contribution settings under the given revision. Requires platform-wide contributions.policy.manage and records the action and actor automatically. Existing commitments and computed exit deadlines are retained. Omit renewal_notice_seconds to keep the current notice period. The response includes the value when the request sets it.
 func (c *Client) SetContributionAdminPolicyWithBody(ctx context.Context, params *SetContributionAdminPolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewSetContributionAdminPolicyRequestWithBody(c.Server, params, contentType, body)
 	if err != nil {
@@ -1090,7 +1117,7 @@ func (c *Client) SetContributionAdminPolicyWithBody(ctx context.Context, params 
 // SetContributionAdminPolicy performs a PUT /api/v1/storage-contributions/admin/policy (the `SetContributionAdminPolicy` operationId) request.
 // Takes a body of the `application/json` content type.
 //
-// Updates the contribution settings under the given revision. Requires platform-wide contributions.policy.manage and records the action and actor automatically. Existing commitments and computed exit deadlines are retained.
+// Updates the contribution settings under the given revision. Requires platform-wide contributions.policy.manage and records the action and actor automatically. Existing commitments and computed exit deadlines are retained. Omit renewal_notice_seconds to keep the current notice period. The response includes the value when the request sets it.
 func (c *Client) SetContributionAdminPolicy(ctx context.Context, params *SetContributionAdminPolicyParams, body SetContributionAdminPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewSetContributionAdminPolicyRequest(c.Server, params, body)
 	if err != nil {
@@ -1377,7 +1404,7 @@ func NewCreateContributionRequestWithBody(server string, params *CreateContribut
 }
 
 // NewGetContributionAdminPolicyRequest constructs an http.Request for the GetContributionAdminPolicy method
-func NewGetContributionAdminPolicyRequest(server string) (*http.Request, error) {
+func NewGetContributionAdminPolicyRequest(server string, params *GetContributionAdminPolicyParams) (*http.Request, error) {
 	var err error
 
 	serverURL, err := url.Parse(server)
@@ -1393,6 +1420,33 @@ func NewGetContributionAdminPolicyRequest(server string) (*http.Request, error) 
 	queryURL, err := serverURL.Parse(operationPath)
 	if err != nil {
 		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Include != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "include", *params.Include, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
 	}
 
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
@@ -1929,12 +1983,12 @@ type ClientWithResponsesInterface interface {
 	// Reads the current contribution settings and registered adapter choices. Requires the platform-wide contributions.policy.manage capability. Revision zero is seeded from deployment configuration.
 	//
 	// Returns a wrapper object for the known response body format(s).
-	GetContributionAdminPolicyWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetContributionAdminPolicyResponse, error)
+	GetContributionAdminPolicyWithResponse(ctx context.Context, params *GetContributionAdminPolicyParams, reqEditors ...RequestEditorFn) (*GetContributionAdminPolicyResponse, error)
 
 	// SetContributionAdminPolicyWithBodyWithResponse performs a PUT /api/v1/storage-contributions/admin/policy (the `SetContributionAdminPolicy` operationId) request,
 	// with any type of body and a specified content type.
 	//
-	// Updates the contribution settings under the given revision. Requires platform-wide contributions.policy.manage and records the action and actor automatically. Existing commitments and computed exit deadlines are retained.
+	// Updates the contribution settings under the given revision. Requires platform-wide contributions.policy.manage and records the action and actor automatically. Existing commitments and computed exit deadlines are retained. Omit renewal_notice_seconds to keep the current notice period. The response includes the value when the request sets it.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	SetContributionAdminPolicyWithBodyWithResponse(ctx context.Context, params *SetContributionAdminPolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetContributionAdminPolicyResponse, error)
@@ -1942,7 +1996,7 @@ type ClientWithResponsesInterface interface {
 	// SetContributionAdminPolicyWithResponse performs a PUT /api/v1/storage-contributions/admin/policy (the `SetContributionAdminPolicy` operationId) request.
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
-	// Updates the contribution settings under the given revision. Requires platform-wide contributions.policy.manage and records the action and actor automatically. Existing commitments and computed exit deadlines are retained.
+	// Updates the contribution settings under the given revision. Requires platform-wide contributions.policy.manage and records the action and actor automatically. Existing commitments and computed exit deadlines are retained. Omit renewal_notice_seconds to keep the current notice period. The response includes the value when the request sets it.
 	SetContributionAdminPolicyWithResponse(ctx context.Context, params *SetContributionAdminPolicyParams, body SetContributionAdminPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*SetContributionAdminPolicyResponse, error)
 
 	// ListContributionOperationsWithResponse performs a GET /api/v1/storage-contributions/operations (the `ListContributionOperations` operationId) request.
@@ -3035,8 +3089,8 @@ func (c *ClientWithResponses) CreateContributionWithResponse(ctx context.Context
 // Reads the current contribution settings and registered adapter choices. Requires the platform-wide contributions.policy.manage capability. Revision zero is seeded from deployment configuration.
 //
 // Returns a wrapper object for the known response body format(s).
-func (c *ClientWithResponses) GetContributionAdminPolicyWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetContributionAdminPolicyResponse, error) {
-	rsp, err := c.GetContributionAdminPolicy(ctx, reqEditors...)
+func (c *ClientWithResponses) GetContributionAdminPolicyWithResponse(ctx context.Context, params *GetContributionAdminPolicyParams, reqEditors ...RequestEditorFn) (*GetContributionAdminPolicyResponse, error) {
+	rsp, err := c.GetContributionAdminPolicy(ctx, params, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -3046,7 +3100,7 @@ func (c *ClientWithResponses) GetContributionAdminPolicyWithResponse(ctx context
 // SetContributionAdminPolicyWithBodyWithResponse performs a PUT /api/v1/storage-contributions/admin/policy (the `SetContributionAdminPolicy` operationId) request,
 // with any type of body and a specified content type.
 //
-// Updates the contribution settings under the given revision. Requires platform-wide contributions.policy.manage and records the action and actor automatically. Existing commitments and computed exit deadlines are retained.
+// Updates the contribution settings under the given revision. Requires platform-wide contributions.policy.manage and records the action and actor automatically. Existing commitments and computed exit deadlines are retained. Omit renewal_notice_seconds to keep the current notice period. The response includes the value when the request sets it.
 //
 // Returns a wrapper object for the known response body format(s).
 func (c *ClientWithResponses) SetContributionAdminPolicyWithBodyWithResponse(ctx context.Context, params *SetContributionAdminPolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetContributionAdminPolicyResponse, error) {
@@ -3060,7 +3114,7 @@ func (c *ClientWithResponses) SetContributionAdminPolicyWithBodyWithResponse(ctx
 // SetContributionAdminPolicyWithResponse performs a PUT /api/v1/storage-contributions/admin/policy (the `SetContributionAdminPolicy` operationId) request.
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
-// Updates the contribution settings under the given revision. Requires platform-wide contributions.policy.manage and records the action and actor automatically. Existing commitments and computed exit deadlines are retained.
+// Updates the contribution settings under the given revision. Requires platform-wide contributions.policy.manage and records the action and actor automatically. Existing commitments and computed exit deadlines are retained. Omit renewal_notice_seconds to keep the current notice period. The response includes the value when the request sets it.
 func (c *ClientWithResponses) SetContributionAdminPolicyWithResponse(ctx context.Context, params *SetContributionAdminPolicyParams, body SetContributionAdminPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*SetContributionAdminPolicyResponse, error) {
 	rsp, err := c.SetContributionAdminPolicy(ctx, params, body, reqEditors...)
 	if err != nil {
