@@ -82,7 +82,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Desired revision precondition required. pause/resume/exit/revoke/retry carry no conditions or consent. configure may update limits, the private display_label, or both. Updating limits preserves the existing until. configure and renew verify current provider quota when they increase the declared contribution or reduce the personal reserve. A label-only configure may omit conditions. renew requires complete conditions and exact current consent. reopen reactivates a cleanly exited contribution with complete conditions and exact current consent, reusing its permanent binding ID and validating the limit against current provider quota. Exit is irreversible until exited and completion requires no recorded replicas, used bytes or reservations. Accepted state is pending until acknowledged. Retry preserves desired state. */
+        /** @description Edit revision precondition required. pause/resume/exit/revoke/retry carry no conditions or consent. configure may update limits, the private display_label, or both. Updating limits preserves the existing until. configure and renew verify current provider quota when they increase the declared contribution or reduce the personal reserve. A label-only configure may omit conditions. renew requires complete conditions and exact current consent. reopen reactivates a cleanly exited contribution with complete conditions and exact current consent, reusing its permanent binding ID and validating the limit against current provider quota. Exit is irreversible until exited and completion requires no recorded replicas, used bytes or reservations. Storage control changes enter pending until acknowledged. A label-only edit preserves the current state and storage control revision. Retry preserves desired state. */
         post: operations["commandContribution"];
         delete?: never;
         options?: never;
@@ -148,7 +148,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Administrator operations read permission required. Sanitized state, reason, scheduler and outbox backlog counts. */
+        /** @description Administrator operations read permission required. Sanitized state, reason and scheduler counts. */
         get: operations["getContributionMetrics"];
         put?: never;
         post?: never;
@@ -219,7 +219,10 @@ export interface components {
         };
         /** @description Conditions are required for renew, reopen, and configure without display_label. Omit conditions for a label-only configure to preserve existing conditions. */
         CommandRequest: {
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description Current contribution edit revision.
+             */
             revision: number;
             /** @enum {string} */
             action: "pause" | "resume" | "exit" | "revoke" | "configure" | "renew" | "retry" | "reopen";
@@ -253,9 +256,20 @@ export interface components {
             adapter: string;
             /** @description Available to the owner and authorized administrators. Masked identifier from the bound provider account. For BHpan, replace each middle character of a login name of five or more characters with an asterisk, preserving the first two and last two. For shorter names, show asterisks followed by the last character (including a leading asterisk for a one-character login). Omitted when the account fact is unavailable. */
             account_hint?: string;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description Edit revision checked by mutations, including private label changes.
+             */
             revision: number;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description Storage control revision of the currently requested conditions and desired state.
+             */
+            control_revision: number;
+            /**
+             * Format: int64
+             * @description Latest storage control revision confirmed by storage, or zero before the first confirmation.
+             */
             applied_revision: number;
             /** @enum {string} */
             desired_state: "active" | "paused" | "exiting" | "revoked";
@@ -349,7 +363,10 @@ export interface components {
             next_cursor: string;
         };
         RetryRequest: {
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description Current contribution edit revision.
+             */
             revision: number;
         };
         MetricsSnapshot: {
@@ -364,7 +381,6 @@ export interface components {
             };
             exit_overdue: number;
             cleanup_unconfirmed: number;
-            pending_outbox: number;
             /** Format: date-time */
             generated_at: string;
         };
@@ -407,9 +423,20 @@ export interface components {
             adapter: string;
             /** @description Available to the owner. Masked identifier from the bound provider account. For BHpan, replace each middle character of a login name of five or more characters with an asterisk, preserving the first two and last two. For shorter names, show asterisks followed by the last character (including a leading asterisk for a one-character login). Omitted when the account fact is unavailable. */
             account_hint?: string;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description Edit revision checked by mutations, including private label changes.
+             */
             revision: number;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description Storage control revision of the currently requested conditions and desired state.
+             */
+            control_revision: number;
+            /**
+             * Format: int64
+             * @description Latest storage control revision confirmed by storage, or zero before the first confirmation.
+             */
             applied_revision: number;
             /** @enum {string} */
             desired_state: "active" | "paused" | "exiting" | "revoked";

@@ -99,7 +99,7 @@ func TestExitedContributionReleasesActiveQuotaAndReopensSameBinding(t *testing.T
 	}))
 	must(t, err)
 
-	resp, err := client.CommandContributionWithResponse(h.ctx, first.ID, &sdk.CommandContributionParams{IdempotencyKey: "reopen-one"}, sdk.CommandRequest{
+	resp, err := client.CommandContributionWithResponse(h.ctx, first.ID, &sdk.CommandContributionParams{IdempotencyKey: "reopen clean binding"}, sdk.CommandRequest{
 		Revision:   first.Revision,
 		Action:     sdk.Reopen,
 		Conditions: &sdk.Conditions{LimitBytes: reopenCond.LimitBytes, PersonalReserve: reopenCond.PersonalReserve, Until: reopenCond.Until},
@@ -117,7 +117,7 @@ func TestExitedContributionReleasesActiveQuotaAndReopensSameBinding(t *testing.T
 	}
 
 	// Idempotent replay of reopen after activation still returns the original 202 result; changed payload returns 409.
-	replay, err := client.CommandContributionWithResponse(h.ctx, first.ID, &sdk.CommandContributionParams{IdempotencyKey: "reopen-one"}, sdk.CommandRequest{
+	replay, err := client.CommandContributionWithResponse(h.ctx, first.ID, &sdk.CommandContributionParams{IdempotencyKey: "reopen clean binding"}, sdk.CommandRequest{
 		Revision:   first.Revision,
 		Action:     sdk.Reopen,
 		Conditions: &sdk.Conditions{LimitBytes: reopenCond.LimitBytes, PersonalReserve: reopenCond.PersonalReserve, Until: reopenCond.Until},
@@ -127,7 +127,7 @@ func TestExitedContributionReleasesActiveQuotaAndReopensSameBinding(t *testing.T
 	if replay.StatusCode() != 202 || replay.JSON202 == nil || replay.JSON202.Revision != first.Revision+1 {
 		t.Fatalf("expected idempotent replay 202, got %d %s", replay.StatusCode(), string(replay.Body))
 	}
-	mismatch, err := client.CommandContributionWithResponse(h.ctx, first.ID, &sdk.CommandContributionParams{IdempotencyKey: "reopen-one"}, sdk.CommandRequest{
+	mismatch, err := client.CommandContributionWithResponse(h.ctx, first.ID, &sdk.CommandContributionParams{IdempotencyKey: "reopen clean binding"}, sdk.CommandRequest{
 		Revision:   first.Revision,
 		Action:     sdk.Reopen,
 		Conditions: &sdk.Conditions{LimitBytes: reopenCond.LimitBytes + 1, PersonalReserve: reopenCond.PersonalReserve, Until: reopenCond.Until},

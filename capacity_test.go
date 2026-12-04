@@ -64,7 +64,7 @@ func TestProviderCapacityAdmissionAndPrivacy(t *testing.T) {
 		t.Fatalf("over-limit submission returned %d", response.StatusCode())
 	}
 	var count int
-	must(t, h.admin.QueryRow("SELECT (SELECT count(*) FROM contribution.contributions) + (SELECT count(*) FROM contribution.jobs) + (SELECT count(*) FROM contribution.outbox) + (SELECT count(*) FROM contribution.replays)").Scan(&count))
+	must(t, h.admin.QueryRow("SELECT (SELECT count(*) FROM contribution.contributions) + (SELECT count(*) FROM contribution.jobs) + (SELECT count(*) FROM contribution.replays)").Scan(&count))
 	if count != 0 {
 		t.Fatal("rejected create wrote contribution state")
 	}
@@ -128,7 +128,6 @@ func TestProviderCapacityAdmissionAndPrivacy(t *testing.T) {
 	must(t, h.admin.QueryRow(`SELECT count(*) FROM (
 		SELECT data FROM contribution.contributions
 		UNION ALL SELECT data FROM contribution.replays
-		UNION ALL SELECT data FROM contribution.outbox
 		UNION ALL SELECT data FROM contribution.audit
 	) AS saved WHERE data::text LIKE '%"provider_capacity"%'`).Scan(&count))
 	if count != 0 {
@@ -217,10 +216,10 @@ func TestContributionExpansionRejectsInvalidCapacityBeforeRecording(t *testing.T
 			t.Fatalf("expansion returned %v, expected %s", err, detailCode)
 		}
 		current := h.get(t, v.ID)
-		var records, jobs, events, replays int
+		var records, jobs, replays int
 		must(t, h.admin.QueryRow(`SELECT (SELECT count(*) FROM contribution.contributions), (SELECT count(*) FROM contribution.jobs),
-			(SELECT count(*) FROM contribution.outbox), (SELECT count(*) FROM contribution.replays)`).Scan(&records, &jobs, &events, &replays))
-		if current.Revision != v.Revision || current.Conditions != v.Conditions || records != 1 || jobs != 1 || events != 2 || replays != 1 {
+			(SELECT count(*) FROM contribution.replays)`).Scan(&records, &jobs, &replays))
+		if current.Revision != v.Revision || current.Conditions != v.Conditions || records != 1 || jobs != 1 || replays != 1 {
 			t.Fatal("rejected expansion changed durable state")
 		}
 	}

@@ -123,13 +123,13 @@ export function parsePolicy(value: unknown): Policy {
 export function parseContribution(value: unknown): Contribution {
   const v = object(value); const c = object(v.conditions);
   const result: Contribution = {
-    id: text(v.id, 128), adapter: text(v.adapter, 128), revision: integer(v.revision), applied_revision: integer(v.applied_revision),
+    id: text(v.id, 128), adapter: text(v.adapter, 128), revision: integer(v.revision), control_revision: integer(v.control_revision), applied_revision: integer(v.applied_revision),
     desired_state: oneOf(v.desired_state, ['active', 'paused', 'exiting', 'revoked']),
     state: oneOf(v.state, ['pending', 'active', 'paused', 'exiting', 'blocked', 'exited', 'revoked']), reason: text(v.reason),
     conditions: { limit_bytes: integer(c.limit_bytes), personal_reserve: integer(c.personal_reserve), until: date(c.until) },
     consent: terms(v.consent), accepted_at: date(v.accepted_at), created_at: date(v.created_at), updated_at: date(v.updated_at),
   };
-  if (result.conditions.limit_bytes < 1 || result.revision < 1 || result.applied_revision > result.revision) throw new ContributionError('incompatible');
+  if (result.conditions.limit_bytes < 1 || result.control_revision < 1 || result.control_revision > result.revision || result.applied_revision > result.control_revision) throw new ContributionError('incompatible');
   if (v.warnings !== undefined) result.warnings = list(v.warnings, item => oneOf(item, ['consent_expiring_soon', 'authorization_expiring_soon']));
   if (v.exit_requested_at !== undefined) result.exit_requested_at = date(v.exit_requested_at);
   if (v.exit_target_at !== undefined) result.exit_target_at = date(v.exit_target_at);
@@ -174,7 +174,6 @@ export function parseMetricsSnapshot(value: unknown): MetricsSnapshot {
     by_job_state: countMap(v.by_job_state),
     exit_overdue: integer(v.exit_overdue),
     cleanup_unconfirmed: integer(v.cleanup_unconfirmed),
-    pending_outbox: integer(v.pending_outbox),
     generated_at: date(v.generated_at),
   };
 }

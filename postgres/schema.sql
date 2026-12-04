@@ -4,7 +4,7 @@ CREATE TABLE IF NOT EXISTS contribution.contributions (
 );
 CREATE INDEX IF NOT EXISTS contribution_owner ON contribution.contributions(owner_key,id);
 CREATE INDEX IF NOT EXISTS contribution_state_id ON contribution.contributions((data->'View'->>'state'),id);
-CREATE INDEX IF NOT EXISTS contribution_reason_id ON contribution.contributions((data->'View'->>'reason'),id);
+DROP INDEX IF EXISTS contribution.contribution_reason_id;
 CREATE INDEX IF NOT EXISTS contribution_adapter_id ON contribution.contributions((data->'View'->>'adapter'),id);
 CREATE TABLE IF NOT EXISTS contribution.jobs (
  id text PRIMARY KEY REFERENCES contribution.contributions(id), state text NOT NULL,
@@ -13,35 +13,31 @@ CREATE TABLE IF NOT EXISTS contribution.jobs (
 CREATE INDEX IF NOT EXISTS contribution_jobs_claim ON contribution.jobs(state,available_at,lease_until);
 CREATE TABLE IF NOT EXISTS contribution.replays (key text PRIMARY KEY, expires_at timestamptz NOT NULL, data jsonb NOT NULL);
 CREATE INDEX IF NOT EXISTS contribution_replays_expiry ON contribution.replays(expires_at);
-CREATE TABLE IF NOT EXISTS contribution.outbox (
- id text PRIMARY KEY, seq bigint GENERATED ALWAYS AS IDENTITY UNIQUE, subject text NOT NULL DEFAULT '',
- data jsonb NOT NULL, delivered boolean NOT NULL DEFAULT false, sent_at timestamptz,
- attempts integer NOT NULL DEFAULT 0, first_failed_at timestamptz,
- available_at timestamptz NOT NULL DEFAULT '-infinity', manual boolean NOT NULL DEFAULT false,
- last_error text NOT NULL DEFAULT ''
-);
-ALTER TABLE contribution.outbox ADD COLUMN IF NOT EXISTS seq bigint GENERATED ALWAYS AS IDENTITY;
-ALTER TABLE contribution.outbox ADD COLUMN IF NOT EXISTS subject text NOT NULL DEFAULT '';
-ALTER TABLE contribution.outbox ADD COLUMN IF NOT EXISTS sent_at timestamptz;
-ALTER TABLE contribution.outbox ADD COLUMN IF NOT EXISTS attempts integer NOT NULL DEFAULT 0;
-ALTER TABLE contribution.outbox ADD COLUMN IF NOT EXISTS first_failed_at timestamptz;
-ALTER TABLE contribution.outbox ADD COLUMN IF NOT EXISTS available_at timestamptz NOT NULL DEFAULT '-infinity';
-ALTER TABLE contribution.outbox ADD COLUMN IF NOT EXISTS manual boolean NOT NULL DEFAULT false;
-ALTER TABLE contribution.outbox ADD COLUMN IF NOT EXISTS last_error text NOT NULL DEFAULT '';
--- Old rows received identity values in heap order. Reassign them once in
--- envelope revision order before enabling delivery with the new reader.
+-- Before private label edits had their own revision, Storage used the edit revision.
+UPDATE contribution.contributions
+SET data=jsonb_set(data,'{View,control_revision}',data#>'{View,revision}')
+WHERE NOT (data->'View' ? 'control_revision') AND data#>'{View,revision}' IS NOT NULL;
+UPDATE contribution.replays
+SET data=jsonb_set(data,'{Result,control_revision}',data#>'{Result,revision}')
+WHERE NOT (data->'Result' ? 'control_revision') AND data#>'{Result,revision}' IS NOT NULL;
+-- Preserve retired queues on upgrades and restore the original revision order
+-- for envelopes written before the queue stored an explicit sequence.
+ALTER TABLE IF EXISTS contribution.outbox
+ ADD COLUMN IF NOT EXISTS seq bigint GENERATED ALWAYS AS IDENTITY,
+ ADD COLUMN IF NOT EXISTS subject text NOT NULL DEFAULT '';
 DO $$
 DECLARE legacy record;
 BEGIN
- FOR legacy IN SELECT id, data->>'subject' AS subject FROM contribution.outbox
-               WHERE subject='' ORDER BY data->>'subject', (data->'data'->>'revision')::bigint
- LOOP
-  UPDATE contribution.outbox SET subject=legacy.subject, seq=DEFAULT WHERE id=legacy.id;
- END LOOP;
+ IF to_regclass('contribution.outbox') IS NOT NULL THEN
+  FOR legacy IN SELECT id, data->>'subject' AS subject FROM contribution.outbox
+                WHERE subject='' ORDER BY data->>'subject', (data->'data'->>'revision')::bigint
+  LOOP
+   UPDATE contribution.outbox SET subject=legacy.subject, seq=DEFAULT WHERE id=legacy.id;
+  END LOOP;
+ END IF;
 END $$;
 DROP INDEX IF EXISTS contribution.contribution_outbox_pending;
-CREATE INDEX IF NOT EXISTS contribution_outbox_pending ON contribution.outbox(seq) WHERE NOT delivered AND sent_at IS NULL AND NOT manual;
-CREATE INDEX IF NOT EXISTS contribution_outbox_subject ON contribution.outbox(subject,seq) WHERE NOT delivered AND sent_at IS NULL;
+DROP INDEX IF EXISTS contribution.contribution_outbox_subject;
 CREATE TABLE IF NOT EXISTS contribution.audit (
  id text PRIMARY KEY,
  data jsonb NOT NULL,
@@ -71,19 +67,19 @@ CREATE OR REPLACE FUNCTION contribution.audit_project() RETURNS trigger LANGUAGE
  NEW.audit_actor=CASE WHEN COALESCE(NEW.data->'actor'->>'issuer','')='' OR COALESCE(NEW.data->'actor'->>'subject','')='' THEN 'unknown' ELSE translate(rtrim(replace(encode(convert_to(NEW.data->'actor'->>'issuer','UTF8'),'base64'),E'\n',''),'='),'+/','-_')||':'||translate(rtrim(replace(encode(convert_to(NEW.data->'actor'->>'subject','UTF8'),'base64'),E'\n',''),'='),'+/','-_') END;
  NEW.audit_target=COALESCE(NULLIF(NEW.data->'event'->>'subject',''),NULLIF(NEW.data->>'target',''),'unknown');
  NEW.audit_action=COALESCE(NULLIF(NEW.data->'event'->>'type',''),NULLIF(NEW.data->>'action',''),'unknown');
- NEW.audit_school=COALESCE(NULLIF(NEW.data->>'school',''),NULLIF(NEW.audit_school,''),'*');
+ NEW.audit_school='*';
  NEW.audit_time=COALESCE((NEW.data->'event'->>'time')::timestamptz,(NEW.data->>'time')::timestamptz,now());
  RETURN NEW;
 END $$;
 CREATE OR REPLACE TRIGGER contribution_audit_project BEFORE INSERT OR UPDATE ON contribution.audit FOR EACH ROW EXECUTE FUNCTION contribution.audit_project();
--- Historical envelopes predate the projection columns. Scope comes from
--- the owning contribution when it is still present, including worker events.
+-- Contributions are platform-wide. Preserve raw historical envelopes while
+-- rebuilding old projections that treated the authentication issuer as a school.
 DO $$
 BEGIN
- IF EXISTS(SELECT 1 FROM contribution.audit WHERE audit_action='unknown' AND COALESCE(data->'event'->>'type',data->>'action','') <> '') THEN
-  UPDATE contribution.audit a SET audit_school=COALESCE(NULLIF(a.data->>'school',''),
-    (SELECT c.data->'Owner'->>'issuer' FROM contribution.contributions c WHERE c.id=a.data->'event'->>'subject'),'*')
-  WHERE audit_action='unknown' AND COALESCE(data->'event'->>'type',data->>'action','') <> '';
+ IF EXISTS(SELECT 1 FROM contribution.audit WHERE audit_school<>'*' OR
+   (audit_action='unknown' AND COALESCE(data->'event'->>'type',data->>'action','')<>'')) THEN
+  UPDATE contribution.audit SET audit_school='*' WHERE audit_school<>'*' OR
+    (audit_action='unknown' AND COALESCE(data->'event'->>'type',data->>'action','')<>'');
  END IF;
 END $$;
 CREATE OR REPLACE FUNCTION contribution.audit_invalidate() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$ BEGIN UPDATE contribution.audit_retention SET revision=revision+1 WHERE singleton; RETURN NULL; END $$;

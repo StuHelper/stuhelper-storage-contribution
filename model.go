@@ -39,7 +39,6 @@ func limitBelowOccupiedErr(minBytes int64) error {
 	return &DetailError{Base: ErrConflict, DetailCode: "limit_below_occupied", MinRequiredBytes: &v}
 }
 
-const OutboxChannel = "contribution_outbox"
 const providerLimitExceeded = "limit_exceeds_provider_capacity"
 
 var identifier = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$`)
@@ -58,19 +57,12 @@ var traceparentPattern = regexp.MustCompile(`^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a
 
 type traceparentKey struct{}
 
-// ValidTraceparent checks W3C Trace Context v00 format and rejects all-zero IDs.
-func ValidTraceparent(v string) bool {
-	return traceparentPattern.MatchString(v) && v[3:35] != "00000000000000000000000000000000" && v[36:52] != "0000000000000000"
-}
+// WithTraceparent records a valid W3C Trace Context for transition auditing.
 func WithTraceparent(ctx context.Context, v string) context.Context {
-	if !ValidTraceparent(v) {
+	if !traceparentPattern.MatchString(v) || v[3:35] == "00000000000000000000000000000000" || v[36:52] == "0000000000000000" {
 		return ctx
 	}
 	return context.WithValue(ctx, traceparentKey{}, v)
-}
-func Traceparent(ctx context.Context) string {
-	v, _ := ctx.Value(traceparentKey{}).(string)
-	return v
 }
 
 type Principal = storage.Principal
@@ -111,6 +103,11 @@ type Conditions struct {
 	PersonalReserve int64     `json:"personal_reserve"`
 	Until           time.Time `json:"until"`
 }
+
+func (c Conditions) equal(other Conditions) bool {
+	return c.LimitBytes == other.LimitBytes && c.PersonalReserve == other.PersonalReserve && c.Until.Equal(other.Until)
+}
+
 type Policy struct {
 	Terms                    Terms    `json:"terms"`
 	Adapters                 []string `json:"adapters"`
@@ -166,6 +163,7 @@ type View struct {
 	Adapter                    string       `json:"adapter"`
 	AccountHint                string       `json:"account_hint,omitempty"`
 	Revision                   int64        `json:"revision"`
+	ControlRevision            int64        `json:"control_revision"`
 	AppliedRevision            int64        `json:"applied_revision"`
 	DesiredState               string       `json:"desired_state"`
 	State                      string       `json:"state"`
@@ -190,6 +188,14 @@ type View struct {
 	MaxAttempts                *int         `json:"max_attempts,omitempty"`
 	AvailableAt                *time.Time   `json:"available_at,omitempty"`
 }
+
+func (v *View) changeControl() {
+	v.Revision++
+	v.ControlRevision++
+	v.State = "pending"
+	v.Reason = ""
+}
+
 type OperationsFilter struct {
 	Limit   int
 	After   string
@@ -203,7 +209,6 @@ type MetricsSnapshot struct {
 	ByJobState         map[string]int `json:"by_job_state"`
 	ExitOverdue        int            `json:"exit_overdue"`
 	CleanupUnconfirmed int            `json:"cleanup_unconfirmed"`
-	PendingOutbox      int            `json:"pending_outbox"`
 	GeneratedAt        time.Time      `json:"generated_at"`
 }
 type Page struct {
@@ -260,8 +265,6 @@ type Record struct {
 	VerifiedActiveNanos           uint64      `json:"VerifiedActiveNanos,omitempty"`
 	VerifiedAvailableRemByteNanos uint64      `json:"VerifiedAvailableRemByteNanos,omitempty"`
 	VerifiedUsedRemByteNanos      uint64      `json:"VerifiedUsedRemByteNanos,omitempty"`
-	ConsentWarnedUntil            *time.Time  `json:"ConsentWarnedUntil,omitempty"`
-	AuthWarnedUntil               *time.Time  `json:"AuthWarnedUntil,omitempty"`
 	LastTraceparent               string      `json:"LastTraceparent,omitempty"`
 	Activations                   []time.Time `json:"Activations,omitempty"`
 }
@@ -280,46 +283,28 @@ type Replay struct {
 	ExpiresAt          time.Time
 	QuotaReadTimestamp bool `json:"QuotaReadTimestamp,omitempty"`
 }
-type Event struct {
-	SpecVersion     string    `json:"specversion"`
-	Source          string    `json:"source"`
-	ID              string    `json:"id"`
-	Type            string    `json:"type"`
-	Subject         string    `json:"subject"`
-	Time            time.Time `json:"time"`
-	Traceparent     string    `json:"traceparent,omitempty"`
-	DataContentType string    `json:"datacontenttype"`
-	Data            EventData `json:"data"`
-	Actor           Principal `json:"-"`
-	School          string    `json:"-"`
-}
 type AuditEntry struct {
-	ID     string
-	Actor  Principal
-	Action string
-	Target string
-	School string
-	Reason string
-	Result string
-	Time   time.Time
+	ID         string
+	Actor      Principal
+	Action     string
+	Target     string
+	Reason     string
+	Result     string
+	Time       time.Time
+	Transition *AuditTransition
 }
-type EventData struct {
-	Revision        int64    `json:"revision"`
-	DesiredRevision int64    `json:"desired_revision"`
-	AppliedRevision int64    `json:"applied_revision"`
-	State           string   `json:"state"`
-	Reason          string   `json:"reason,omitempty"`
-	Warnings        []string `json:"warnings,omitempty"`
+
+type AuditTransition struct {
+	Revision        int64  `json:"revision"`
+	ControlRevision int64  `json:"control_revision"`
+	AppliedRevision int64  `json:"applied_revision"`
+	State           string `json:"state"`
+	Traceparent     string `json:"traceparent,omitempty"`
 }
-type OutboxReader interface {
-	PendingOutbox(context.Context, int, []string) ([]Event, error)
-	ConfirmOutbox(context.Context, string) error
-}
+
 type Repository interface {
 	Transaction(context.Context, func(Transaction) error) error
 	Claim(context.Context, string, time.Time, time.Duration) (Job, error)
-	PendingEvents(context.Context, int) ([]Event, error)
-	AcknowledgeEvent(context.Context, string) error
 }
 
 // Lock order is replay -> registry -> record -> job. Claim only locks a job, commits,
@@ -332,17 +317,15 @@ type Transaction interface {
 	SaveRecord(Record) error
 	List(Principal, int, string) ([]Record, error)
 	Scan(int, string) ([]Record, error)
-	ScanFiltered(n int, after, state, reason, adapter string) ([]Record, error)
+	ScanFiltered(n int, after, state, adapter string) ([]Record, error)
 	Counts(Principal) (total, owned int, err error)
 	OwnerActivations(Principal, time.Time) (int, error)
 	Job(string) (Job, error)
 	JobsByIDs([]string) (map[string]Job, error)
-	PendingOutboxBySubject([]string) (map[string]int, error)
 	SaveJob(Job) error
 	Replay(string) (Replay, error)
 	SaveReplay(Replay) error
 	PruneReplays(time.Time, int) error
-	Event(Event) error
 	Audit(AuditEntry) error
 }
 

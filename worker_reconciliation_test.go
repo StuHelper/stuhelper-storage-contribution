@@ -146,7 +146,7 @@ func TestExitCompletesWhenCustodyAuthorizationAlreadyExpired(t *testing.T) {
 	}
 }
 
-func TestHeartbeatPollDoesNotAmplifyOutboxAndAudit(t *testing.T) {
+func TestHeartbeatPollOnlyAuditsMaterialChanges(t *testing.T) {
 	h := newFixture(t)
 	v := h.create(t, "one")
 	h.run(t)
@@ -154,10 +154,10 @@ func TestHeartbeatPollDoesNotAmplifyOutboxAndAudit(t *testing.T) {
 	initialUpdated := v.UpdatedAt
 	initialObserved := v.Observation.ObservedAt
 
-	var initialOutbox, initialAudit int
-	must(t, h.admin.QueryRow(`SELECT (SELECT count(*) FROM contribution.outbox),(SELECT count(*) FROM contribution.audit)`).Scan(&initialOutbox, &initialAudit))
-	if initialOutbox != 2 || initialAudit != 2 {
-		t.Fatalf("expected 2 initial events/audits, got %d/%d", initialOutbox, initialAudit)
+	var initialAudit int
+	must(t, h.admin.QueryRow(`SELECT count(*) FROM contribution.audit`).Scan(&initialAudit))
+	if initialAudit != 2 {
+		t.Fatalf("expected 2 initial audit entries, got %d", initialAudit)
 	}
 
 	for range 3 {
@@ -178,13 +178,13 @@ func TestHeartbeatPollDoesNotAmplifyOutboxAndAudit(t *testing.T) {
 	if !after.UpdatedAt.Equal(initialUpdated) {
 		t.Fatalf("pure heartbeat poll mutated UpdatedAt: %v vs %v", after.UpdatedAt, initialUpdated)
 	}
-	var heartOutbox, heartAudit int
-	must(t, h.admin.QueryRow(`SELECT (SELECT count(*) FROM contribution.outbox),(SELECT count(*) FROM contribution.audit)`).Scan(&heartOutbox, &heartAudit))
-	if heartOutbox != 2 || heartAudit != 2 {
-		t.Fatalf("heartbeat polls wrote redundant outbox/audit rows: %d/%d", heartOutbox, heartAudit)
+	var heartAudit int
+	must(t, h.admin.QueryRow(`SELECT count(*) FROM contribution.audit`).Scan(&heartAudit))
+	if heartAudit != 2 {
+		t.Fatalf("heartbeat polls wrote redundant audit rows: %d", heartAudit)
 	}
 
-	// Material fact change (new replica / used bytes) MUST still emit outbox and audit.
+	// New replica or used-byte changes are audited.
 	sum := sha256.Sum256([]byte("m"))
 	obj, e := h.store.Create(h.ctx, system, "file-mat", storage.CreateRequest{
 		Size: 1, SHA256: hex.EncodeToString(sum[:]),
@@ -195,10 +195,10 @@ func TestHeartbeatPollDoesNotAmplifyOutboxAndAudit(t *testing.T) {
 	must(t, e)
 	h.clock.Add(time.Minute)
 	h.run(t)
-	var changedOutbox, changedAudit int
-	must(t, h.admin.QueryRow(`SELECT (SELECT count(*) FROM contribution.outbox),(SELECT count(*) FROM contribution.audit)`).Scan(&changedOutbox, &changedAudit))
-	if changedOutbox != 3 || changedAudit != 3 {
-		t.Fatalf("expected material change to emit 3rd event/audit, got %d/%d", changedOutbox, changedAudit)
+	var changedAudit int
+	must(t, h.admin.QueryRow(`SELECT count(*) FROM contribution.audit`).Scan(&changedAudit))
+	if changedAudit != 3 {
+		t.Fatalf("expected material change to add the third audit entry, got %d", changedAudit)
 	}
 }
 

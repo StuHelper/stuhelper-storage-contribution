@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	storage "github.com/StuHelper/stuhelper-storage"
-	"github.com/StuHelper/stuhelper-storage-contribution/auditquery"
 	"net/url"
 	"slices"
 	"strings"
@@ -97,7 +96,7 @@ func sanitizeDisplayLabel(raw *string) (string, bool, error) {
 func (s *Service) now() time.Time { return s.cfg.Clock().UTC() }
 func (s *Service) Policy() Policy { p := s.cfg.Policy; p.Adapters = slices.Clone(p.Adapters); return p }
 func (s *Service) authorize(ctx context.Context, p Principal, action string, r Record) error {
-	admin := action == "contributions.operations.read" || action == "contributions.operations.retry" || action == "contributions.audit.read"
+	admin := action == "contributions.operations.read" || action == "contributions.operations.retry"
 	system := action == "contributions.maintenance"
 	if !p.Valid() || (p == s.cfg.Actor) != system || (!system && !admin && p != r.Owner) {
 		return ErrDenied
@@ -113,12 +112,9 @@ func (s *Service) authorize(ctx context.Context, p Principal, action string, r R
 func (s *Service) nextAuditID(prefix string, p Principal, action, target string) string {
 	return hash([]any{prefix, p, action, target, s.now().UnixNano(), s.auditSeq.Add(1)})
 }
-func (s *Service) recordDenied(ctx context.Context, p Principal, action, target, school string) {
+func (s *Service) recordDenied(ctx context.Context, p Principal, action, target string) {
 	if !p.Valid() {
 		return
-	}
-	if school == "" {
-		school = p.Issuer
 	}
 	auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.cfg.OperationTimeout)
 	defer cancel()
@@ -128,7 +124,6 @@ func (s *Service) recordDenied(ctx context.Context, p Principal, action, target,
 			Actor:  p,
 			Action: action,
 			Target: target,
-			School: school,
 			Reason: "permission_denied",
 			Result: "denied",
 			Time:   s.now(),
@@ -136,12 +131,9 @@ func (s *Service) recordDenied(ctx context.Context, p Principal, action, target,
 	})
 }
 func (s *Service) validConditions(c Conditions) bool {
-	return s.validConditionsWithLimit(c, s.cfg.Policy.MaxBytes)
-}
-func (s *Service) validConditionsWithLimit(c Conditions, maxBytes int64) bool {
 	now := s.now()
 	p := s.cfg.Policy
-	return c.LimitBytes >= p.MinBytes && c.LimitBytes <= maxBytes && c.PersonalReserve >= 0 && c.PersonalReserve <= 1<<46 && !c.Until.Before(now.Add(time.Duration(p.MinTermSeconds)*time.Second)) && !c.Until.After(now.Add(time.Duration(p.MaxTermSeconds)*time.Second))
+	return c.LimitBytes >= p.MinBytes && c.LimitBytes <= p.MaxBytes && c.PersonalReserve >= 0 && c.PersonalReserve <= 1<<46 && !c.Until.Before(now.Add(time.Duration(p.MinTermSeconds)*time.Second)) && !c.Until.After(now.Add(time.Duration(p.MaxTermSeconds)*time.Second))
 }
 
 func (s *Service) validateCreateInput(q CreateRequest) error {
@@ -159,7 +151,7 @@ func (s *Service) validateCreateInput(q CreateRequest) error {
 func (s *Service) validConsent(c Consent) bool {
 	return c.Accepted && c.Version == s.cfg.Policy.Terms.Version && c.Digest == s.cfg.Policy.Terms.Digest
 }
-func (s *Service) emit(ctx context.Context, tx Transaction, p Principal, kind string, warnings []string, r *Record) error {
+func (s *Service) recordTransition(ctx context.Context, tx Transaction, p Principal, action string, r *Record) error {
 	r.EventRevision++
 	r.View.UpdatedAt = s.now()
 	r.View.JobState = ""
@@ -172,28 +164,20 @@ func (s *Service) emit(ctx context.Context, tx Transaction, p Principal, kind st
 	r.View.VerifiedAvailableByteHours = nil
 	r.View.VerifiedUsedByteHours = nil
 	r.View.Warnings = nil
-	tp := Traceparent(ctx)
+	tp, _ := ctx.Value(traceparentKey{}).(string)
 	if tp != "" {
 		r.LastTraceparent = tp
 	} else {
 		tp = r.LastTraceparent
 	}
-	e := Event{
-		SpecVersion:     "1.0",
-		Source:          "stuhelper://storage-contribution",
-		ID:              hash([]any{r.View.ID, r.EventRevision}),
-		Type:            kind,
-		Subject:         r.View.ID,
-		Time:            s.now(),
-		Traceparent:     tp,
-		DataContentType: "application/json",
-		Data:            EventData{Revision: r.EventRevision, DesiredRevision: r.View.Revision, AppliedRevision: r.View.AppliedRevision, State: r.View.State, Reason: r.View.Reason, Warnings: slices.Clone(warnings)},
-		Actor:           p, School: r.Owner.Issuer,
-	}
 	if err := tx.SaveRecord(*r); err != nil {
 		return err
 	}
-	return tx.Event(e)
+	return tx.Audit(AuditEntry{
+		ID: hash([]any{r.View.ID, r.EventRevision}), Actor: p, Action: action, Target: r.View.ID,
+		Reason: r.View.Reason, Result: "success", Time: r.View.UpdatedAt,
+		Transition: &AuditTransition{Revision: r.EventRevision, ControlRevision: r.View.ControlRevision, AppliedRevision: r.View.AppliedRevision, State: r.View.State, Traceparent: tp},
+	})
 }
 func (s *Service) enqueue(tx Transaction, r Record) error {
 	j, e := tx.Job(r.View.ID)
@@ -292,10 +276,9 @@ func (s *Service) mutationLocked(ctx context.Context, p Principal, action, id, k
 	defer cancel()
 	replayKey := hash([]any{p, action, id, key})
 	payload := requestHash(request, time.UTC)
-	mutated := false
+	controlChanged := false
 	var accountID string
 	var owner Principal
-	deniedSchool := ""
 	err := s.repo.Transaction(ctx, func(tx Transaction) error {
 		if e := tx.Lock("replay:" + replayKey); e != nil {
 			return e
@@ -312,7 +295,6 @@ func (s *Service) mutationLocked(ctx context.Context, p Principal, action, id, k
 			if e != nil {
 				return e
 			}
-			deniedSchool = r.Owner.Issuer
 		}
 		if e := s.authorize(ctx, p, action, r); e != nil {
 			return e
@@ -329,35 +311,43 @@ func (s *Service) mutationLocked(ctx context.Context, p Principal, action, id, k
 			accountID, owner = r.InstanceID, r.Owner
 			return nil
 		}
+		before := r.View.ControlRevision
 		if e = run(tx, &r); e != nil {
 			return e
 		}
 		if e = s.authorize(ctx, p, action, r); e != nil {
 			return e
 		}
-		eventType := "contribution.requested.v1"
-		if action == "contributions.operations.retry" {
-			eventType = "contribution.operation_retried.v1"
-		}
-		if e = s.emit(ctx, tx, p, eventType, nil, &r); e != nil {
-			return e
-		}
-		if e = s.enqueue(tx, r); e != nil {
-			return e
+		controlChanged = r.View.ControlRevision != before
+		if controlChanged {
+			auditAction := "contribution.requested.v1"
+			if action == "contributions.operations.retry" {
+				auditAction = "contribution.operation_retried.v1"
+			}
+			if e = s.recordTransition(ctx, tx, p, auditAction, &r); e != nil {
+				return e
+			}
+			if e = s.enqueue(tx, r); e != nil {
+				return e
+			}
+		} else {
+			r.View.UpdatedAt = s.now()
+			if e = tx.SaveRecord(r); e != nil {
+				return e
+			}
 		}
 		if action == "contributions.create" || action == "contributions.manage" {
 			out = s.ownerView(r)
 		} else {
 			out = s.view(r)
 		}
-		mutated = true
 		accountID, owner = r.InstanceID, r.Owner
 		return tx.SaveReplay(Replay{
 			Key: replayKey, Hash: payload, Result: out, ExpiresAt: s.now().Add(24 * time.Hour),
 			QuotaReadTimestamp: true,
 		})
 	})
-	if err == nil && mutated {
+	if err == nil && controlChanged {
 		s.invalidateStatistics()
 	}
 	if errors.Is(err, ErrDenied) {
@@ -365,7 +355,7 @@ func (s *Service) mutationLocked(ctx context.Context, p Principal, action, id, k
 		if target == "" {
 			target = "contributions"
 		}
-		s.recordDenied(ctx, p, action, target, deniedSchool)
+		s.recordDenied(ctx, p, action, target)
 	}
 	if err == nil {
 		out.AccountHint = s.accountHint(ctx, accountID, owner)
@@ -412,7 +402,7 @@ func (s *Service) Create(ctx context.Context, p Principal, key string, q CreateR
 	const action = "contributions.create"
 	if e := s.authorize(ctx, p, action, Record{Owner: p}); e != nil {
 		if errors.Is(e, ErrDenied) {
-			s.recordDenied(ctx, p, "contributions.create", hash([]string{"contribution", q.InstanceID}), p.Issuer)
+			s.recordDenied(ctx, p, "contributions.create", hash([]string{"contribution", q.InstanceID}))
 		}
 		return View{}, e
 	}
@@ -442,7 +432,7 @@ func (s *Service) Create(ctx context.Context, p Principal, key string, q CreateR
 	if e != nil {
 		mapped := storeError(e)
 		if errors.Is(mapped, ErrDenied) {
-			s.recordDenied(ctx, p, "contributions.create", hash([]string{"contribution", q.InstanceID}), p.Issuer)
+			s.recordDenied(ctx, p, "contributions.create", hash([]string{"contribution", q.InstanceID}))
 		}
 		return View{}, mapped
 	}
@@ -483,14 +473,12 @@ func (s *Service) Create(ctx context.Context, p Principal, key string, q CreateR
 		}
 		// One permanent binding per instance makes late replays safe beyond the
 		// response retention window; reopen reuses the same binding ID.
-		r.View = View{ID: stableID, Adapter: snapshot.Adapter, Revision: 1, DesiredState: "active", State: "pending", Conditions: q.Conditions, Consent: s.cfg.Policy.Terms, AcceptedAt: s.now(), CreatedAt: s.now(), UpdatedAt: s.now()}
+		r.View = View{ID: stableID, Adapter: snapshot.Adapter, DesiredState: "active", Conditions: q.Conditions, Consent: s.cfg.Policy.Terms, AcceptedAt: s.now(), CreatedAt: s.now()}
+		r.View.changeControl()
 		return nil
 	})
 }
 func (s *Service) reopen(ctx context.Context, p Principal, id, key string, q CommandRequest) (View, error) {
-	if !identifier.MatchString(key) || !identifier.MatchString(id) {
-		return View{}, ErrInput
-	}
 	replayKey := hash([]any{p, "contributions.manage", id, key})
 
 	var instanceID string
@@ -573,16 +561,12 @@ func (s *Service) reopen(ctx context.Context, p Principal, id, key string, q Com
 		v.ExitTargetAt = nil
 		v.ExitInitialReplicas = nil
 		v.ExitInitialUsedBytes = nil
-		r.ConsentWarnedUntil = nil
-		r.AuthWarnedUntil = nil
-		v.Revision++
-		v.State = "pending"
-		v.Reason = ""
+		v.changeControl()
 		return nil
 	})
 }
 func (s *Service) Command(ctx context.Context, p Principal, id, key string, q CommandRequest) (View, error) {
-	if q.Revision < 1 || !contributionID(id) {
+	if q.Revision < 1 || !contributionID(id) || !idempotencyKey.MatchString(key) {
 		return View{}, ErrInput
 	}
 	label, hasLabel, e := sanitizeDisplayLabel(q.DisplayLabel)
@@ -644,8 +628,9 @@ func (s *Service) Command(ctx context.Context, p Principal, id, key string, q Co
 				if hasLabel {
 					r.DisplayLabel = label
 				}
-				if q.Conditions == nil {
-					break
+				if q.Conditions == nil || v.Conditions.equal(*q.Conditions) {
+					v.Revision++
+					return nil
 				}
 			}
 			if q.Conditions == nil {
@@ -684,9 +669,7 @@ func (s *Service) Command(ctx context.Context, p Principal, id, key string, q Co
 		default:
 			return ErrInput
 		}
-		v.Revision++
-		v.State = "pending"
-		v.Reason = ""
+		v.changeControl()
 		return nil
 	})
 }
@@ -813,11 +796,12 @@ func (s *Service) view(r Record) View {
 	} else if v.DesiredState == "exiting" && v.State != "exited" && v.ExitTargetAt != nil && !v.ExitTargetAt.After(now) && v.Reason == "" {
 		v.Reason = "exit_overdue"
 	}
-	v.Warnings = s.warnings(v)
+	v.Warnings = nil
 	return v
 }
 func (s *Service) ownerView(r Record) View {
 	v := s.view(r)
+	v.Warnings = s.warnings(v)
 	v.DisplayLabel = r.DisplayLabel
 	activeSecs := clampSafeJS(r.VerifiedActiveSeconds)
 	availHours := clampSafeJS(r.VerifiedAvailableByteHours)
@@ -832,7 +816,7 @@ func ownerCapacityView(v View, capacity storage.OwnerCapacity) OwnerView {
 	if provider.Status == "" {
 		provider.Status = storage.CapacityNotRead
 	} else if v.Observation != nil && v.State == "active" && v.DesiredState == "active" &&
-		v.AppliedRevision == v.Revision && capacity.ControlRevision == v.AppliedRevision &&
+		v.AppliedRevision == v.ControlRevision && capacity.ControlRevision == v.AppliedRevision &&
 		(v.Reason == "" || isCapacityReason(v.Reason)) {
 		v.Reason = capacityReason(provider.Status)
 		switch capacity.HealthReason {
@@ -877,7 +861,7 @@ func (s *Service) Get(ctx context.Context, p Principal, id string) (OwnerView, e
 		}
 	}
 	if errors.Is(e, ErrDenied) {
-		s.recordDenied(ctx, p, "contributions.read", id, r.Owner.Issuer)
+		s.recordDenied(ctx, p, "contributions.read", id)
 	}
 	return OwnerView{}, e
 }
@@ -906,7 +890,7 @@ func (s *Service) List(ctx context.Context, p Principal, n int, after string) (O
 	})
 	if e != nil {
 		if errors.Is(e, ErrDenied) {
-			s.recordDenied(ctx, p, "contributions.read", "contributions", p.Issuer)
+			s.recordDenied(ctx, p, "contributions.read", "contributions")
 		}
 		return OwnerPage{}, e
 	}
@@ -924,7 +908,7 @@ func (s *Service) List(ctx context.Context, p Principal, n int, after string) (O
 	hints := s.store.ContributionAccountHints(ctx, s.cfg.Actor, owners)
 	if e = s.authorize(ctx, p, "contributions.read", Record{Owner: p}); e != nil {
 		if errors.Is(e, ErrDenied) {
-			s.recordDenied(ctx, p, "contributions.read", "contributions", p.Issuer)
+			s.recordDenied(ctx, p, "contributions.read", "contributions")
 		}
 		return OwnerPage{}, e
 	}
@@ -934,31 +918,6 @@ func (s *Service) List(ctx context.Context, p Principal, n int, after string) (O
 		out.Items = append(out.Items, ownerCapacityView(view, capacities[r.InstanceID]))
 	}
 	return out, nil
-}
-func (s *Service) ReadAudit(ctx context.Context, p Principal, q auditquery.Request) (auditquery.Batch, error) {
-	ctx, cancel := context.WithTimeout(ctx, s.cfg.OperationTimeout)
-	defer cancel()
-	if e := s.authorize(ctx, p, "contributions.audit.read", Record{}); e != nil {
-		if errors.Is(e, ErrDenied) {
-			s.recordDenied(ctx, p, "contributions.audit.read", "audit", p.Issuer)
-		}
-		return auditquery.Batch{}, e
-	}
-	reader, ok := s.repo.(auditquery.Reader)
-	if !ok {
-		return auditquery.Batch{}, ErrUnavailable
-	}
-	batch, err := reader.ReadAudit(ctx, q)
-	if err != nil {
-		if errors.Is(err, auditquery.ErrInvalid) {
-			return auditquery.Batch{}, ErrInput
-		}
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return auditquery.Batch{}, err
-		}
-		return auditquery.Batch{}, ErrUnavailable
-	}
-	return batch, nil
 }
 func (s *Service) Statistics(ctx context.Context) (Statistics, error) {
 	if err := ctx.Err(); err != nil {
